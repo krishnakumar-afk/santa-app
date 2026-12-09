@@ -175,3 +175,16 @@ test('someone on the list but not picked can join late after sending', () => {
   assert.equal(g.tab('Employees').filter(x => x[1] === 'p5@demo.test').length, 1, 'no duplicate row');
   assert.equal(g.tab('Draw').length, 5);
 });
+
+test('HR accounts: the developer adds HR on the dashboard; HR cannot lock themselves out', () => {
+  const g = createGas({ developer: DEV });
+  assert.equal(g.call('hr.overview', 'hr.new@demo.test').code, 'forbidden', 'not listed yet');
+  assert.equal(g.call('hr.saveSettings', DEV, { values: { 'HR accounts': 'not-an-email' } }).code, 'invalid');
+  assert.equal(g.call('hr.saveSettings', DEV, { values: { 'HR accounts': 'HR.New@demo.test, dev@demo.test; hr.new@demo.test' } }).ok, true);
+  assert.equal(g.call('hr.overview', DEV).hrAccounts, 'hr.new@demo.test', 'cleaned, no duplicates, developer left out');
+  assert.equal(g.call('hr.overview', 'hr.new@demo.test').ok, true, 'HR can now open the dashboard');
+  assert.equal(g.call('hr.saveSettings', 'hr.new@demo.test', { values: { 'HR accounts': 'other@demo.test' } }).message, 'You cannot remove your own HR access.');
+  g.call('hr.saveSettings', 'hr.new@demo.test', { values: { 'HR accounts': 'hr.new@demo.test, other@demo.test' } });
+  assert.equal(g.call('hr.overview', 'other@demo.test').ok, true);
+  assert.equal(g.call('hr.saveSettings', 'p1@demo.test', { values: { 'HR accounts': 'p1@demo.test' } }).code, 'forbidden', 'employees cannot add themselves');
+});

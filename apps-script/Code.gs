@@ -439,6 +439,19 @@ function hrSaveSettings_(email, d) {
       if (v[k] && !/^\d{4}-\d{2}-\d{2}$/.test(String(v[k]))) throw err_('invalid', k + ' must be a date.');
     });
     if (v['App URL'] && !/^https:\/\/[^\s]+$/.test(String(v['App URL'])) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(String(v['App URL']))) throw err_('invalid', 'App URL must start with https://');
+    if (v['HR accounts'] != null) {
+      // who may open the dashboard: the developer adds the first HR here; HR can add colleagues but not remove themselves
+      var dev = lc_(prop_('DEVELOPER')), seen = {}, list = [];
+      String(v['HR accounts']).split(/[,;\s]+/).map(lc_).filter(String).forEach(function (e) {
+        if (!EMAIL_RE.test(e)) throw err_('invalid', '"' + e + '" in HR accounts is not a valid e-mail.');
+        if (e !== dev && !seen[e]) { seen[e] = 1; list.push(e); }
+      });
+      if (list.length > 10) throw err_('invalid', 'At most 10 HR accounts.');
+      if (email !== dev && !seen[email]) throw err_('invalid', 'You cannot remove your own HR access.');
+      var hitHr = false;
+      rows.forEach(function (r) { if (r[0] === 'HR accounts') { r[1] = list.join(', '); hitHr = true; } });
+      if (!hitHr) rows.push(['HR accounts', list.join(', ')]);
+    }
     HR_EDITABLE.forEach(function (k) {
       if (v[k] == null) return;
       var val = String(v[k]).slice(0, LONG_SETTINGS[k] || 200), hit = false;

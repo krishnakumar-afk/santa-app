@@ -45,7 +45,7 @@ Locally, Google sign-in is replaced by an account picker, and the mail server by
 
 ### 3. Connect the script to sign-in
 1. In Apps Script: **Project Settings > Script properties**: set `CLIENT_ID` to that Client ID. `SECRET_KEY`, `RELAY_KEY` and `DEVELOPER` were filled by `setup()`. **Never share or change `SECRET_KEY`**: without it, the pairs and messages cannot be read.
-2. In the sheet's **Settings** tab, put HR's Google e-mail(s) in **HR accounts**, comma-separated, and check Event name, Budget, Gift day and Where.
+2. HR accounts are added on the dashboard (step 4.4), not here. The sheet's **Settings** tab still works for it too.
 3. **Deploy > New deployment > Web app**: *Execute as*: **Me**; *Who has access*: **Anyone**. Press Deploy and copy the **Web app URL** (ends in `/exec`).
    ("Anyone" only means the address can be called. The script itself refuses every request without a valid Google sign-in.)
 
@@ -55,7 +55,7 @@ Locally, Google sign-in is replaced by an account picker, and the mail server by
    - `GUARD_URL` = the same `/exec` URL
    - `RELAY_KEY` = the value of `RELAY_KEY` from Script properties (it lets the sending function, and only it, collect the SMTP account)
 3. Deploy this folder to Vercel: import the Git repository, or run `vercel deploy --prod`. Framework preset: **Other**, no build command. `vercel.json` sets the output folder (`web`), the `/hr` and `/s/<code>` addresses and the security headers; `api/send.js` becomes the `/api/send` function and Vercel installs `nodemailer` from `package.json`.
-4. Open `https://<your-site>/hr`, sign in as HR, and in **Settings** check that **App address** is the Vercel address (it is used in the e-mail links).
+4. Open `https://<your-site>/hr` and sign in with **your own (developer) account**, which always has access. In **Settings**, add HR's Google e-mail(s) under **HR accounts** and check that **App address** is the Vercel address (it is used in the e-mail links). From then on HR signs in themselves; HR can add colleagues there but cannot remove their own access.
 
 ### 5. HR's part (dashboard only)
 1. **E-mail setup**: enter the e-mail ID the mails go from and its password, save, and **Send me a test e-mail**. For Google Workspace (ramagyagroup.com and ramagyaschool.com both are) the password must be an **App Password**: turn on 2-Step Verification for that account, then create one at <https://myaccount.google.com/apppasswords>. The normal password is refused. Then write the subject, your message and the sign-off; the preview shows the first e-mail, the reminder and the "person changed" notice.

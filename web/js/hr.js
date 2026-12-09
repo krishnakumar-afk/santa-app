@@ -88,6 +88,7 @@ function vDash() {
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
   const notOpened = people.filter(p => p.sent && !p.revealed && !p.bounced).length;
   $('#view').innerHTML = head(esc(ov.settings.event), `Gift day ${fmtDate(ov.settings.giftDay)} · Budget ${esc(ov.settings.currency)}${esc(ov.settings.budget)} · ${esc(ov.settings.where)}`, `<button class="btn b-line b-sm" id="reload">${ic('refresh')}Refresh</button>`) +
+  (!ov.hrAccounts ? `<div class="msg m-bad" style="margin-bottom:12px">${ic('alert')}<span>No HR account yet, so only the developer can open this page. <button class="lnk" id="toHr">Add HR's e-mail in Settings</button></span></div>` : '') +
   `<div class="steps">${steps.map(([t, s, v], i) => `<button class="stp ${i < step ? 'done' : ''} ${i === step ? 'cur' : ''}" data-go="${v}"><span class="no">${i < step ? ic('check') : i + 1}</span><span>${t}<small>${s}</small></span></button>`).join('')}</div>
   <div class="kpis">
     ${[['In the roster', n, ''], ['E-mails sent', sent, pct(sent, n)], ['Opened their link', opened, pct(opened, n)], ['Revealed their person', revealed, pct(revealed, n)]].map(([l, v, p]) => `<div class="kpi"><span>${l}</span><b>${v}</b>${p !== '' ? `<div class="bar"><i style="width:${p}%;background:var(--pine)"></i></div>` : ''}</div>`).join('')}
@@ -109,6 +110,7 @@ function vDash() {
   </div>`;
   $$('[data-go]').forEach(b => b.onclick = () => { S.view = b.dataset.go; render(); });
   $('#reload').onclick = e => act(() => 0, e.currentTarget);
+  const th = $('#toHr'); if (th) th.onclick = () => { S.view = 'set'; render(); setTimeout(() => $('#f_hr')?.focus(), 0); };
   const rm = $('#remind'); if (rm) rm.onclick = () => sendFlow({ which: 'remind', reminder: true });
 }
 
@@ -466,7 +468,8 @@ function vSet() {
     <label class="field">Show each person their Santa on gift day<select class="inp" name="Show Santa on gift day"><option ${s.showSanta ? 'selected' : ''}>Yes</option><option ${s.showSanta ? '' : 'selected'}>No</option></select></label>
     <label class="field">Anonymous chat<select class="inp" name="Chat"><option ${s.chat ? 'selected' : ''}>On</option><option ${s.chat ? '' : 'selected'}>Off</option></select></label>
   </div>
-  <div class="muted" style="font-size:12.5px;margin:6px 0 12px">HR accounts: <b>${esc(S.ov.hrAccounts || '–')}</b> (set by the developer in the sheet).</div>
+  <label class="field" for="f_hr">HR accounts: the Google e-mails that can open this dashboard (comma-separated)<input class="inp" id="f_hr" name="HR accounts" type="text" value="${esc(S.ov.hrAccounts)}" placeholder="hr.person@ramagyagroup.com" autocomplete="off"></label>
+  <div class="muted" style="font-size:12.5px;margin:0 0 12px">Each HR person signs in with that address, then sets up the sending e-mail and its App Password under E-mail setup.</div>
   <button class="btn b-berry" type="submit">${ic('check')}Save settings</button></form>`;
   $('#setForm').onsubmit = async e => {
     e.preventDefault();
