@@ -1,5 +1,5 @@
 // Local dev server: serves web/ like Vercel does and runs the real guard script (apps-script/Code.gs)
-// against an in-memory sheet. Sign-in and the mail server are stand-ins.  Run: npm run dev   (http://127.0.0.1:5173)
+// against an in-memory sheet. The mail server is a stand-in; HR logs in as hr@demo.test / santa-hr-demo.  Run: npm run dev   (http://127.0.0.1:5173)
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,15 +17,16 @@ const SEED = [
   ['Aarav Mehta', 'Finance'], ['Diya Sharma', 'HR'], ['Kabir Rao', 'Admin'], ['Meera Iyer', 'Academics'],
   ['Rohan Das', 'Transport'], ['Ananya Gupta', 'Academics'], ['Vihaan Singh', 'IT'], ['Ishita Verma', 'Sales'],
   ['Arjun Nair', 'Sports'], ['Sara Khan', 'Admissions'], ['Neha Joshi', 'Admissions'], ['Karan Malhotra', 'Finance']
-].map(([name, dept]) => ({ name, dept, email: name.toLowerCase().replace(' ', '.') + '@demo.test' }));
+].map(([name, dept], i) => ({ name, dept, email: name.toLowerCase().replace(' ', '.') + '@demo.test', code: 'E' + (1001 + i) }));
 
 let gas, outbox = [];
 function seed() {
-  gas = createGas({ developer: DEV, clientId: 'dev-client' });
+  gas = createGas({ developer: DEV });
   gas.setSetting('HR accounts', HR);
   gas.setSetting('App URL', `http://127.0.0.1:${PORT}`);
   // like a list typed straight into the sheet: Active left blank, so HR still has to pick the roster
-  gas.setTab('Employees', SEED.map(p => [p.name, p.email, p.dept, '']));
+  gas.setTab('Employees', SEED.map(p => [p.name, p.email, p.dept, '', p.code]));
+  gas.ctx.setHrPassword_(HR, 'santa-hr-demo'); // the dev log-in card shows this
   outbox = [];
   save();
 }
@@ -33,7 +34,7 @@ function save() { fs.writeFileSync(DATA, JSON.stringify({ state: gas.dump(), out
 function load() {
   try {
     const d = JSON.parse(fs.readFileSync(DATA, 'utf8'));
-    gas = createGas({ developer: DEV, clientId: 'dev-client', state: d.state });
+    gas = createGas({ developer: DEV, state: d.state });
     outbox = d.outbox || [];
   } catch { seed(); }
 }
@@ -57,10 +58,6 @@ http.createServer(async (req, res) => {
       for (const m of gas.outbox.splice(0)) outbox.unshift(m);
       save();
       return send(res, 200, out);
-    }
-    if (p === '/dev/accounts') {
-      const emps = gas.tab('Employees').filter(r => r[3] !== 'Left').map(r => ({ email: r[1], name: r[0] }));
-      return send(res, 200, [{ email: HR, name: 'HR Team', role: 'HR' }, { email: DEV, name: 'Developer', role: 'Developer' }, ...emps, { email: 'someone@elsewhere.test', name: 'Someone else', role: 'Not on the list' }]);
     }
     if (req.method === 'POST' && p === '/api/send') {
       // the real sending logic (api/_relay.js) with a stand-in mail server:

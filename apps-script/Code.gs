@@ -6,15 +6,16 @@
  *   Execute as: Me      Who has access: Anyone
  * The Vercel pages call the web app's /exec address with fetch().
  *
- * This script is the ONLY thing that reads or writes the sheet. Every request
- * carries a Google sign-in token; the script checks it with Google and hands each
- * person only their own data. Pairs (Draw) and chat (Messages) are stored encrypted
+ * This script is the ONLY thing that reads or writes the sheet. People log in with a
+ * password (HR: their own; employees: their Employee code, with the link from their
+ * e-mail); every later request carries a session token signed by this script, which
+ * hands each person only their own data. Pairs (Draw) and chat (Messages) are stored encrypted
  * with a key kept in Script Properties, never in the sheet.
  */
 
 /* ------------------------------------------------------------------ tabs */
 var TABS = {
-  Employees: ['Name', 'Email', 'Department', 'Active'],
+  Employees: ['Name', 'Email', 'Department', 'Active', 'Employee code'],
   Settings: ['Setting', 'Value'],
   Status: ['Email', 'Link code', 'Sent', 'Opened', 'Revealed', 'Reminders', 'Bounced', 'Wrong-account opens', 'Guesses'],
   Wishes: ['Email', 'Likes', 'Avoid', 'Note', 'Updated'],
@@ -62,12 +63,12 @@ function setup() {
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty('SECRET_KEY')) props.setProperty('SECRET_KEY', Utilities.base64Encode(randomBytes_(32)));
   if (!props.getProperty('DEVELOPER')) props.setProperty('DEVELOPER', String(Session.getEffectiveUser().getEmail() || '').toLowerCase());
-  if (!props.getProperty('CLIENT_ID')) props.setProperty('CLIENT_ID', 'PASTE-YOUR-GOOGLE-CLIENT-ID.apps.googleusercontent.com');
   if (!props.getProperty('RELAY_KEY')) props.setProperty('RELAY_KEY', hexOf_(randomBytes_(24)));
   var imported = importEmployees();
-  var msg = 'Setup done. ' + imported + '\n' +
-    'Next: 1) Project Settings > Script properties: set CLIENT_ID. Copy RELAY_KEY into Vercel as RELAY_KEY.\n' +
-    '2) Settings tab: fill "HR accounts". 3) Deploy > New deployment > Web app (Execute as: Me, Access: Anyone).';
+  var hrMailed = hrList_().length ? mailFirstPasswords_() : [];
+  var msg = 'Setup done. ' + imported + (hrMailed.length ? ' First HR password e-mailed to ' + hrMailed.join(', ') + '.' : '') + '\n' +
+    'Next: 1) Deploy > New deployment > Web app (Execute as: Me, Access: Anyone). 2) Copy RELAY_KEY (Project Settings > Script properties) into Vercel.\n' +
+    'Add HR later? Put the e-mail in Settings > HR accounts, then run setHrPasswords.';
   console.log(msg);
   return msg;
 }
@@ -87,7 +88,7 @@ function importEmployees() {
     if (v.length < 2) return;
     var h = v[0].map(lc_);
     var col = function (re) { for (var i = 0; i < h.length; i++) if (re.test(h[i])) return i; return -1; };
-    var cE = col(/^(e-?mail|email id|e-?mail address|official e-?mail)/), cN = col(/name/), cD = col(/^dep/), cS = col(/^status$/);
+    var cE = col(/^(e-?mail|email id|e-?mail address|official e-?mail)/), cN = col(/name/), cD = col(/^dep/), cS = col(/^status$/), cC = col(/(code|emp.*id)/);
     if (cE < 0 || cN < 0) return;
     var n = 0;
     v.slice(1).forEach(function (r) {
@@ -95,7 +96,7 @@ function importEmployees() {
       if (!email || have[email]) return;
       if (cS >= 0 && r[cS] && !/^(active|working|yes)$/i.test(String(r[cS]).trim())) return;
       have[email] = 1; n++;
-      list.push({ name: name, email: email, dept: cD >= 0 ? String(r[cD] || '').trim().replace(/\s*-\s*/g, '-') : '', active: 'No' });
+      list.push({ name: name, email: email, dept: cD >= 0 ? String(r[cD] || '').trim().replace(/\s*-\s*/g, '-') : '', active: 'No', code: cC >= 0 ? String(r[cC] || '').trim() : '' });
     });
     if (n) from.push(n + ' from "' + sh.getName() + '"');
     added += n;
@@ -114,10 +115,12 @@ function doPost(e) {
   try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); }
   catch (x) { return json_({ ok: false, code: 'bad_request', message: 'Bad request.' }); }
   try {
-    var email = auth_(body.token);
     var fn = ACTIONS[body.action];
     if (!fn) throw err_('bad_request', 'Unknown action.');
-    var who = roleOf_(email);
+    if (body.action.indexOf('login.') === 0) return json_(Object.assign({ ok: true }, fn(body.data || {})));
+    var sess = auth_(body.token), email = sess.email;
+    var who = roleOf_(sess);
+    if (body.action.indexOf('me.') === 0 && (sess.role !== 'emp' || String((body.data || {}).code || '') !== sess.code)) throw err_('signin', 'Please log in for this link.');
     if ((body.action.indexOf('hr.') === 0 || body.action.indexOf('relay.') === 0) && !who.hr) throw err_('forbidden', 'This account is not an HR account.');
     if (body.action.indexOf('relay.') === 0) {
       var rk = prop_('RELAY_KEY');
@@ -133,7 +136,10 @@ function doPost(e) {
 }
 
 var ACTIONS = {
-  'whoami': function (email, d, who) { return { email: email, hr: who.hr, developer: who.dev, employee: who.emp }; },
+  'whoami': function (email, d, who) { return { email: email, hr: who.hr, employee: who.emp }; },
+  'login.hr': loginHr_,
+  'login.emp': loginEmp_,
+  'hr.changePassword': hrChangePassword_,
 
   /* ---- HR ---- */
   'hr.overview': hrOverview_,
@@ -224,31 +230,130 @@ function publicSettings_(s) {
   };
 }
 
-/* ------------------------------------------------------------- sign-in check */
-function auth_(token) {
-  if (!token) throw err_('signin', 'Sign in with Google first.');
-  var cache = CacheService.getScriptCache();
-  var ck = 'tok_' + hexOf_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(token))).slice(0, 40);
-  var hit = cache.get(ck);
-  if (hit) return hit;
-  var r = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
-  if (r.getResponseCode() !== 200) throw err_('signin', 'Your sign-in has expired. Sign in again.');
-  var p = JSON.parse(r.getContentText());
-  var exp = Number(p.exp) * 1000;
-  if (p.aud !== prop_('CLIENT_ID')) throw err_('signin', 'This sign-in is not for this app.');
-  if (['accounts.google.com', 'https://accounts.google.com'].indexOf(p.iss) < 0) throw err_('signin', 'Unknown sign-in issuer.');
-  if (String(p.email_verified) !== 'true') throw err_('signin', 'This Google account has no verified e-mail.');
-  if (!(exp > Date.now())) throw err_('signin', 'Your sign-in has expired. Sign in again.');
-  var email = lc_(p.email);
-  cache.put(ck, email, Math.max(1, Math.min(600, Math.floor((exp - Date.now()) / 1000))));
-  return email;
+/* ------------------------------------------------------------- sign-in: passwords */
+// HR: e-mail (must be in "HR accounts") + their own password (stored salted and hashed in Script Properties).
+// Employees: the link from their e-mail + their Employee code.
+// Either way the script answers with a session token signed with the secret key; it lasts SESSION_HOURS.
+var SESSION_HOURS = 12, MAX_FAILS = 5, LOCK_MINUTES = 15;
+
+function b64u_(bytes) { return Utilities.base64Encode(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function unb64u_(str) { str = String(str).replace(/-/g, '+').replace(/_/g, '/'); while (str.length % 4) str += '='; return Utilities.base64Decode(str); }
+function sign_(b) { return hexOf_(hmac_(bytes_('sess.' + b), keys_().mac)).slice(0, 40); }
+/** role: 'hr' or 'emp'. code: the link code (employees only). */
+function session_(role, email, code) {
+  var p = { r: role, e: lc_(email), c: code || '', x: Date.now() + SESSION_HOURS * 3600e3 };
+  if (role === 'hr') p.v = (hrPasswords_()[lc_(email)] || {}).v || 0;
+  var b = b64u_(bytes_(JSON.stringify(p)));
+  return { token: 's1.' + b + '.' + sign_(b), email: p.e, role: role, expires: p.x };
 }
-function roleOf_(email) {
-  var s = settings_();
-  var hrList = String(s['HR accounts'] || '').split(/[,;\s]+/).map(lc_).filter(String);
-  var dev = lc_(prop_('DEVELOPER'));
-  var emp = readTab_('Employees').some(function (r) { return lc_(r[1]) === email && r[3] !== 'Left'; });
-  return { hr: hrList.indexOf(email) >= 0 || email === dev, dev: email === dev, emp: emp };
+function auth_(token) {
+  var m = /^s1\.([A-Za-z0-9_-]+)\.([0-9a-f]{40})$/.exec(String(token || ''));
+  if (!m) throw err_('signin', 'Please log in.');
+  if (!sameStr_(sign_(m[1]), m[2])) throw err_('signin', 'Please log in again.');
+  var p; try { p = JSON.parse(text_(unb64u_(m[1]))); } catch (x) { throw err_('signin', 'Please log in again.'); }
+  if (!(p.x > Date.now())) throw err_('signin', 'Your session has ended. Please log in again.');
+  if (p.r === 'hr' && ((hrPasswords_()[p.e] || {}).v || 0) !== (p.v || 0)) throw err_('signin', 'The password was changed. Please log in again.');
+  return { email: lc_(p.e), role: p.r, code: p.c || '' };
+}
+function hrList_() { return String(settings_()['HR accounts'] || '').split(/[,;\s]+/).map(lc_).filter(String); }
+function roleOf_(sess) {
+  var emp = sess.role === 'emp' && readTab_('Employees').some(function (r) { return lc_(r[1]) === sess.email && r[3] !== 'Left'; });
+  return { hr: sess.role === 'hr' && hrList_().indexOf(sess.email) >= 0, dev: false, emp: emp, code: sess.code };
+}
+
+/* too many wrong passwords: wait LOCK_MINUTES */
+function failKey_(k) { return 'fail_' + hexOf_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(k))).slice(0, 32); }
+function checkFails_(k) { if (Number(CacheService.getScriptCache().get(failKey_(k)) || 0) >= MAX_FAILS) throw err_('limit', 'Too many wrong tries. Wait ' + LOCK_MINUTES + ' minutes and try again.'); }
+function addFail_(k) { var c = CacheService.getScriptCache(), key = failKey_(k); c.put(key, String(Number(c.get(key) || 0) + 1), LOCK_MINUTES * 60); }
+
+/* HR passwords */
+function hrPasswords_() { try { return JSON.parse(prop_('HR_PASSWORDS') || '{}') || {}; } catch (x) { return {}; } }
+function pwHash_(pw, salt) {
+  var k = bytes_(salt), h = bytes_('hrpw.' + pw);
+  for (var i = 0; i < 300; i++) h = hmac_(h, k);
+  return hexOf_(h);
+}
+function setHrPassword_(email, pw) {
+  var all = hrPasswords_(), old = all[lc_(email)] || {}, salt = hexOf_(randomBytes_(16));
+  all[lc_(email)] = { s: salt, h: pwHash_(pw, salt), v: (old.v || 0) + 1, at: now_() };
+  PropertiesService.getScriptProperties().setProperty('HR_PASSWORDS', JSON.stringify(all));
+}
+function hrPasswordOk_(email, pw) {
+  var rec = hrPasswords_()[lc_(email)];
+  return !!rec && sameStr_(pwHash_(String(pw), rec.s), rec.h);
+}
+function tempPassword_() {
+  var A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789', b = randomBytes_(12), out = '';
+  for (var i = 0; i < 12; i++) out += A[(b[i] & 255) % A.length];
+  return out;
+}
+/** Give every HR account that has no password yet a first password, e-mailed to them by the script. */
+function mailFirstPasswords_() {
+  var all = hrPasswords_(), done = [];
+  hrList_().forEach(function (em) {
+    if (all[em]) return;
+    var pw = tempPassword_();
+    setHrPassword_(em, pw);
+    var url = String(settings_()['App URL'] || '').replace(/\/$/, '');
+    MailApp.sendEmail({ to: em, subject: 'Secret Santa: your HR password',
+      body: 'You have been added as HR for Secret Santa.\n\nOpen ' + (url ? url + '/hr' : 'the HR dashboard (/hr on the Secret Santa site)') +
+        '\nE-mail: ' + em + '\nPassword: ' + pw + '\n\nChange it after you log in: Settings > Change my password.' });
+    done.push(em);
+  });
+  return done;
+}
+/** Run from the script editor: sends a first password to every HR account that has none. */
+function setHrPasswords() {
+  var done = mailFirstPasswords_();
+  var msg = done.length ? 'Sent a first password to: ' + done.join(', ') : 'Every HR account already has a password. Use resetHrPasswords to send new ones.';
+  console.log(msg); return msg;
+}
+/** Run from the script editor if HR forgot the password: sends every HR account a new one. */
+function resetHrPasswords() {
+  var all = hrPasswords_(), vers = {};
+  hrList_().forEach(function (em) { if (all[em]) { vers[em] = all[em].v || 0; delete all[em]; } });
+  PropertiesService.getScriptProperties().setProperty('HR_PASSWORDS', JSON.stringify(all));
+  var done = mailFirstPasswords_(), now = hrPasswords_();
+  done.forEach(function (em) { now[em].v = (vers[em] || 0) + 1; }); // old sessions stop working
+  PropertiesService.getScriptProperties().setProperty('HR_PASSWORDS', JSON.stringify(now));
+  var msg = 'Sent a new password to: ' + (done.join(', ') || 'nobody (no HR accounts in Settings)');
+  console.log(msg); return msg;
+}
+
+function loginHr_(d) {
+  var em = lc_(d.email), pw = String(d.password || '');
+  checkFails_('hr:' + em);
+  if (!em || !pw || hrList_().indexOf(em) < 0 || !hrPasswordOk_(em, pw)) {
+    addFail_('hr:' + em);
+    if (em && hrList_().indexOf(em) >= 0 && !hrPasswords_()[em]) throw err_('signin', 'This HR account has no password yet. Ask the developer to run setHrPasswords in the script.');
+    throw err_('signin', 'Wrong e-mail or password.');
+  }
+  return session_('hr', em);
+}
+function normCode_(c) { return lc_(c).replace(/\s+/g, ''); }
+function loginEmp_(d) {
+  var link = String(d.code || ''), pw = normCode_(d.password);
+  checkFails_('emp:' + link);
+  return withLock_(function () {
+    var st = statusRows_(), row = null;
+    st.forEach(function (r) { if (r[1] === link) row = r; });
+    if (!row) throw err_('not_found', 'This link is not active. It may be from an old draw.');
+    var em = lc_(row[0]), me = employees_().filter(function (e) { return e.email === em; })[0];
+    if (!me || !pw || normCode_(me.code) !== pw) {
+      addFail_('emp:' + link);
+      row[7] = String(Number(row[7] || 0) + 1); writeTab_('Status', st);
+      throw err_('signin', 'That is not the right Employee Code for this link.');
+    }
+    return session_('emp', em, link);
+  });
+}
+/** HR changes their own password. Old sessions end; a new one is returned. */
+function hrChangePassword_(email, d) {
+  if (!hrPasswordOk_(email, String(d.current || ''))) throw err_('invalid', 'The current password is not right.');
+  var nw = String(d.next || '');
+  if (nw.length < 8) throw err_('invalid', 'Use at least 8 characters.');
+  setHrPassword_(email, nw);
+  return session_('hr', email);
 }
 
 /* ------------------------------------------------------------------ crypto */
@@ -320,7 +425,7 @@ function linkCode_() {
 var EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[a-z]{2,}$/i;
 /** Same checks as the dashboard (web/js/validate.js). Returns issues per row. */
 function checkRows_(rows) {
-  var seen = {}, dev = lc_(prop_('DEVELOPER'));
+  var seen = {}, seenCode = {}, dev = lc_(prop_('DEVELOPER'));
   return rows.map(function (r) {
     var issues = [], em = lc_(r.email);
     if (!String(r.name || '').trim()) issues.push('Name is blank');
@@ -329,6 +434,10 @@ function checkRows_(rows) {
     else if (seen[em]) issues.push('Same e-mail as another row');
     else seen[em] = 1;
     if (em && em === dev) issues.push('The developer is organiser only, not in the draw');
+    var code = lc_(r.code);
+    if (!code) issues.push('Employee code is blank (it is their password)');
+    else if (seenCode[code]) issues.push('Same employee code as another row');
+    else seenCode[code] = 1;
     return issues;
   });
 }
@@ -344,9 +453,9 @@ function activeOf_(v) {
   return ['yes', 'y', 'true', '1', 'x', 'in'].indexOf(v) >= 0 ? 'Yes' : 'No';
 }
 function employees_() {
-  return readTab_('Employees').map(function (r) { return { name: String(r[0]).trim(), email: lc_(r[1]), dept: String(r[2]).trim(), active: activeOf_(r[3]) }; });
+  return readTab_('Employees').map(function (r) { return { name: String(r[0]).trim(), email: lc_(r[1]), dept: String(r[2]).trim(), active: activeOf_(r[3]), code: String(r[4] || '').trim() }; });
 }
-function writeEmployees_(list) { writeTab_('Employees', list.map(function (e) { return [e.name, e.email, e.dept || '', e.active || 'No']; })); }
+function writeEmployees_(list) { writeTab_('Employees', list.map(function (e) { return [e.name, e.email, e.dept || '', e.active || 'No', e.code || '']; })); }
 function inDraw_() { return employees_().filter(function (e) { return e.active === 'Yes'; }); }
 function statusRows_() { return readTab_('Status'); }
 function statusOf_(rows, email) { for (var i = 0; i < rows.length; i++) if (lc_(rows[i][0]) === email) return rows[i]; return null; }
@@ -365,7 +474,7 @@ function hrOverview_() {
   var people = emps.map(function (e, i) {
     var r = byEmail[e.email] || [];
     return {
-      name: e.name, email: e.email, dept: e.dept, active: e.active, issues: checks[i],
+      name: e.name, email: e.email, dept: e.dept, code: e.code, active: e.active, issues: checks[i],
       sent: r[2] || '', opened: r[3] || '', revealed: r[4] || '', reminders: Number(r[5] || 0),
       bounced: r[6] || '', wish: !!wishSet[e.email], inDraw: !!r[1]
     };
@@ -386,7 +495,7 @@ function hrOverview_() {
 function hrSaveEmployees_(email, d) {
   return withLock_(function () {
     var act = d.inRoster === false ? 'No' : 'Yes';
-    var rows = (d.rows || []).map(function (r) { return { name: String(r.name || '').trim(), email: lc_(r.email), dept: String(r.dept || '').trim(), active: act }; });
+    var rows = (d.rows || []).map(function (r) { return { name: String(r.name || '').trim(), email: lc_(r.email), dept: String(r.dept || '').trim(), active: act, code: String(r.code || '').trim() }; });
     if (!rows.length) throw err_('invalid', 'No rows to save.');
     if (rows.length > 2000) throw err_('invalid', 'Too many rows (2,000 at most).');
     var issues = checkRows_(rows), bad = [];
@@ -451,6 +560,7 @@ function hrSaveSettings_(email, d) {
       var hitHr = false;
       rows.forEach(function (r) { if (r[0] === 'HR accounts') { r[1] = list.join(', '); hitHr = true; } });
       if (!hitHr) rows.push(['HR accounts', list.join(', ')]);
+      var newHr = true;
     }
     HR_EDITABLE.forEach(function (k) {
       if (v[k] == null) return;
@@ -459,7 +569,8 @@ function hrSaveSettings_(email, d) {
       if (!hit) rows.push([k, val]);
     });
     writeTab_('Settings', rows);
-    return { settings: publicSettings_(settings_()) };
+    var mailed = newHr ? mailFirstPasswords_() : [];
+    return { settings: publicSettings_(settings_()), passwordsSent: mailed };
   });
 }
 
@@ -580,12 +691,12 @@ function hrFixEmail_(email, d) {
 function hrAddLate_(email, d) {
   return withLock_(function () {
     if (!isSent_()) throw err_('invalid', 'The e-mails are not out yet. Add them to the list and run the draw again.');
-    var p = { name: String(d.name || '').trim(), email: lc_(d.email), dept: String(d.dept || '').trim(), active: 'Yes' };
+    var p = { name: String(d.name || '').trim(), email: lc_(d.email), dept: String(d.dept || '').trim(), active: 'Yes', code: String(d.code || '').trim() };
     var emps = employees_();
     // someone already on the list but not picked (or who left earlier) joins late: reuse their row
     var had = emps.filter(function (e) { return e.email === p.email; })[0];
     if (had && (had.active === 'Yes' || statusOf_(statusRows_(), p.email))) throw err_('invalid', 'Already in the draw.');
-    if (had) { p.name = p.name || had.name; p.dept = p.dept || had.dept; emps = emps.filter(function (e) { return e !== had; }); }
+    if (had) { p.name = p.name || had.name; p.dept = p.dept || had.dept; p.code = p.code || had.code; emps = emps.filter(function (e) { return e !== had; }); }
     var issues = checkRows_(emps.concat([p])).pop();
     if (issues.length) throw err_('invalid', issues.join(', '));
     var dr = drawRows_(), k = randInt_(dr.length), row = dr[k];
@@ -642,7 +753,8 @@ function notifyChange_(santaEmail, code) {
     PropertiesService.getScriptProperties().setProperty('OUTBOX', JSON.stringify(box));
     return;
   }
-  var s = publicSettings_(settings_()), m = renderMail_('change', s, { email: santaEmail, name: '', code: code });
+  var s = publicSettings_(settings_()), me = employees_().filter(function (e) { return e.email === lc_(santaEmail); })[0];
+  var m = renderMail_('change', s, { email: santaEmail, name: '', code: code, empCode: me ? me.code : '' });
   MailApp.sendEmail({ to: santaEmail, subject: m.subject, body: m.text, htmlBody: m.html, name: s.event });
 }
 function outbox_() { try { return JSON.parse(prop_('OUTBOX') || '[]'); } catch (x) { return []; } }
@@ -675,8 +787,8 @@ function hrSaveMail_(email, d) {
   });
 }
 function samplePerson_() {
-  var p = inDraw_()[0] || employees_()[0] || { name: 'Your colleague', email: 'name@company.com' };
-  return { name: p.name, email: p.email, code: 'sample-link' };
+  var p = inDraw_()[0] || employees_()[0] || { name: 'Your colleague', email: 'name@company.com', code: 'B0000' };
+  return { name: p.name, email: p.email, code: 'sample-link', empCode: p.code };
 }
 function samples_(s) {
   var p = samplePerson_();
@@ -725,7 +837,8 @@ function renderMail_(kind, s, person) {
   var sign = s.signOff || 'HR Team';
   var text = 'Hi ' + first + ',\n\n' + lead + '\n\n' + (note ? note + '\n\n' : '') +
     'Open your personal page to find out who:\n' + link + '\n\n' +
-    'You will be asked to sign in with Google using this e-mail address (' + person.email + '). The link only works for you, so please do not forward it.\n\n' +
+    'Your password: ' + (person.empCode || '(your Employee Code)') + '  (your Employee Code)\n' +
+    'The link and password are only for you, so please do not forward this e-mail.\n\n' +
     (facts.length ? facts.join('\n') + '\n\n' : '') + 'Keep it a secret!\n' + sign;
   var html = '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;color:#1d2731">' +
     '<div style="background:#0e2233;color:#fff;text-align:center;padding:22px 14px;border-radius:14px 14px 0 0;border-bottom:4px solid #d23a5a">' +
@@ -735,7 +848,8 @@ function renderMail_(kind, s, person) {
     '<p style="margin:0 0 12px">Hi ' + escH_(first) + ',</p><p style="margin:0 0 16px">' + escH_(lead) + '</p>' +
     (note ? '<p style="margin:0 0 16px;white-space:pre-line">' + escH_(note) + '</p>' : '') +
     '<p style="text-align:center;margin:20px 0"><a href="' + escH_(link) + '" style="background:#d23a5a;color:#fff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:11px;display:inline-block">Open my Secret Santa page</a></p>' +
-    '<p style="font-size:13px;color:#667482;margin:0 0 14px">You will be asked to sign in with Google as <b>' + escH_(person.email) + '</b>. The link only works for you, so please do not forward it.</p>' +
+    '<p style="text-align:center;margin:0 0 14px;font-size:14px">Your password: <b style="font-family:Consolas,monospace;font-size:16px;letter-spacing:.06em;background:#fbf7f1;padding:3px 8px;border-radius:6px">' + escH_(person.empCode || 'your Employee Code') + '</b><br><span style="font-size:12px;color:#667482">(your Employee Code)</span></p>' +
+    '<p style="font-size:13px;color:#667482;margin:0 0 14px">The link and password are only for you, so please do not forward this e-mail.</p>' +
     (facts.length ? '<div style="background:#fbf7f1;border-radius:10px;padding:10px 14px;font-size:13px">' + facts.map(escH_).join('<br>') + '</div>' : '') +
     '<p style="margin:16px 0 0;white-space:pre-line">Keep it a secret!\n' + escH_(sign) + '</p></div></div>';
   return { to: person.email, subject: subject, text: text, html: html };
@@ -752,20 +866,21 @@ function relayJob_(email, d) {
   var s = publicSettings_(settings_()), kind = d.kind || 'invite', out = [];
   if (!s.appUrl) throw err_('setup', 'Set the App address in Settings first.');
   if (kind === 'test') {
-    out.push(Object.assign(renderMail_('invite', s, { name: 'Test', email: email, code: 'test-only' }), { key: email, subject: '[Test] ' + (s.subject || 'Your Secret Santa is waiting') }));
+    out.push(Object.assign(renderMail_('invite', s, { name: 'Test', email: email, code: 'test-only', empCode: 'TEST123' }), { key: email, subject: '[Test] ' + (s.subject || 'Your Secret Santa is waiting') }));
   } else if (kind === 'invite' || kind === 'remind') {
-    var names = {}; employees_().forEach(function (e) { names[e.email] = e.name; });
+    var names = {}, codes = {}; employees_().forEach(function (e) { names[e.email] = e.name; codes[e.email] = e.code; });
     var want = {}; (d.emails || []).forEach(function (e) { want[lc_(e)] = 1; });
     statusRows_().forEach(function (r) {
       var em = lc_(r[0]);
       if (!want[em]) return;
       if (kind === 'remind' && (!r[2] || r[6] || r[4])) return; // only sent, not bounced, not revealed
-      out.push(Object.assign(renderMail_(kind, s, { name: names[em] || '', email: em, code: r[1] }), { key: em }));
+      out.push(Object.assign(renderMail_(kind, s, { name: names[em] || '', email: em, code: r[1], empCode: codes[em] }), { key: em }));
     });
   } else if (kind !== 'flush') throw err_('invalid', 'Unknown kind.');
+  var empCodes = {}; employees_().forEach(function (e) { empCodes[e.email] = e.code; });
   var notices = outbox_().map(function (n) {
     var to = ''; try { to = dec_(n.to); } catch (x) { return null; }
-    return Object.assign(renderMail_('change', s, { name: '', email: to, code: n.code }), { key: 'notice:' + n.id });
+    return Object.assign(renderMail_('change', s, { name: '', email: to, code: n.code, empCode: empCodes[to] }), { key: 'notice:' + n.id });
   }).filter(Boolean);
   var pass = dec_(smtp.pass);
   return {

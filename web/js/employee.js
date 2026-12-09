@@ -1,7 +1,8 @@
-// The employee's own page: sign in, reveal, flip card, ideas, anonymous chat, wish list, gift day.
-import { $, $$, esc, ic, first, fmtDate, toast, confetti, busy, signIn, signOut, currentUser, api } from './core.js';
+// The employee's own page: log in with the Employee Code, reveal, flip card, ideas, anonymous chat, wish list, gift day.
+import { $, $$, esc, ic, first, fmtDate, toast, confetti, busy, empLogin, useSession, signOut, currentUser, api } from './core.js';
 import { ideasFor, IDEA_COLORS } from './ideas.js';
 
+useSession('emp');
 const page = $('#page');
 const code = (location.pathname.match(/\/s\/([a-z0-9]+)/i) || [])[1] || new URLSearchParams(location.search).get('c') || '';
 const STAGE_IC = ['bulb', 'cart', 'box', 'gift'];
@@ -14,9 +15,9 @@ const S = { d: null, tab: 'person', chatTo: 'person', flipped: false, ideaSeed: 
 async function start() {
   if (!code) return shell('Secret Santa', `<div class="pc blocked">${ic('alert', 'lg')}<p><b>This link is incomplete</b></p><p class="muted">Open the link exactly as it is in your e-mail.</p></div>`);
   let u = currentUser();
-  if (!u) {
+  if (!u || u.code !== code) {
     page.innerHTML = '<div class="pbar">' + ic('gift', '') + 'Secret Santa</div><div class="pbody" id="si"></div>';
-    u = await signIn($('#si'), { title: 'Your Secret Santa', text: 'Sign in with Google to open your page. Use the account this e-mail was sent to.', icon: 'gift' });
+    u = await empLogin($('#si'), code);
   }
   page.innerHTML = '<div class="pbar">' + ic('gift', '') + 'Secret Santa</div><div class="loading"><span class="spin"></span>Checking that this link belongs to you…</div>';
   await load();
@@ -29,9 +30,8 @@ async function load(quiet) {
   } catch (e) { onError(e); }
 }
 function onError(e) {
-  const u = currentUser();
   if (e.code === 'signin') return start();
-  if (e.code === 'not_for_you') return shell('Secret Santa', `<div class="pc blocked"><span style="color:var(--berry)">${ic('eyeoff', 'lg')}</span><p><b>This link is not for you</b></p><p class="muted">You are signed in as <b>${esc(u?.email)}</b>. This link was sent to someone else, so nothing is shown.</p><p class="muted" style="font-size:12.5px">If it is yours, sign in with the account the e-mail was sent to.</p><button class="btn b-line" id="other">${ic('refresh')}Use another account</button></div>`, () => { $('#other').onclick = () => { signOut(); start(); }; });
+  if (e.code === 'not_for_you') return shell('Secret Santa', `<div class="pc blocked"><span style="color:var(--berry)">${ic('eyeoff', 'lg')}</span><p><b>This link is not for you</b></p><p class="muted">This link was sent to someone else, so nothing is shown.</p><button class="btn b-line" id="other">${ic('refresh')}Log in again</button></div>`, () => { $('#other').onclick = () => { signOut(); start(); }; });
   if (e.code === 'not_found') return shell('Secret Santa', `<div class="pc blocked">${ic('alert', 'lg')}<p><b>This link is not active</b></p><p class="muted">${esc(e.message)} If you think this is a mistake, ask HR.</p></div>`);
   shell('Secret Santa', `<div class="pc blocked">${ic('alert', 'lg')}<p><b>Something went wrong</b></p><p class="muted">${esc(e.message)}</p><button class="btn b-berry" id="again">${ic('refresh')}Try again</button></div>`, () => { $('#again').onclick = () => load(); });
 }

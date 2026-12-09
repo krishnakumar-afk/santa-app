@@ -7,7 +7,7 @@
 <body><div class="wrap0">
 <div class="eyebrow">Local test mode only · never deployed</div>
 <h2>Test inbox and sheet</h2>
-<p class="lead">Every e-mail "sent" through HR's mail account (SMTP) or by the script lands here. Open a link, then sign in as the person it was sent to (or as someone else, to see the block).</p>
+<p class="lead">Every e-mail "sent" through HR's mail account (SMTP) or by the script lands here. Open a link and enter the Employee Code from that e-mail (try a wrong code to see the block).</p>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
   <a class="btn b-berry b-sm" href="/hr" target="_blank">Open HR dashboard</a>
   <button class="btn b-line b-sm" id="gd">Pretend it is gift day</button>
@@ -15,7 +15,7 @@
   <button class="btn b-line b-sm" id="reset">Reset all test data</button>
 </div>
 <div class="g2" style="align-items:start"><div><h3>Sent e-mails</h3><div id="mails"></div></div>
-<div><h3>The Google Sheet (as the developer sees it)</h3><div class="tabs0" id="tabs"></div><div class="grid0" id="grid"></div></div></div>
+<div><h3>The sheet (as the developer sees it)</h3><div class="tabs0" id="tabs"></div><div class="grid0" id="grid"></div></div></div>
 </div>
 <script type="module">
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

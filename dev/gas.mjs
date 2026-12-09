@@ -12,14 +12,9 @@ const CODE = fs.readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8');
 const signed = buf => Array.from(buf, b => (b > 127 ? b - 256 : b));
 const toBuf = v => (typeof v === 'string' ? Buffer.from(v, 'utf8') : Buffer.from(v.map(b => b & 255)));
 
-/** A dev sign-in token: what Google's tokeninfo would say, base64url-encoded. Only the fake below accepts it. */
-export function devToken(email, extra = {}) {
-  return 'dev.' + Buffer.from(JSON.stringify({ email, ...extra })).toString('base64url');
-}
-
-export function createGas({ developer = 'dev@demo.test', clientId = 'test-client', timeZone = 'Asia/Kolkata', state = null } = {}) {
+export function createGas({ developer = 'dev@demo.test', timeZone = 'Asia/Kolkata', state = null } = {}) {
   let sheets = new Map(); // name -> 2D array of strings
-  const props = new Map([['DEVELOPER', developer], ['CLIENT_ID', clientId]]);
+  const props = new Map([['DEVELOPER', developer]]);
   const cache = new Map();
   const outbox = [];
   let fetchCount = 0;
@@ -74,22 +69,8 @@ export function createGas({ developer = 'dev@demo.test', clientId = 'test-client
     ContentService: {
       MimeType: { JSON: 'json' },
       createTextOutput: s => ({ setMimeType: () => ({ getContent: () => s }) })
-    },
-    UrlFetchApp: {
-      fetch: url => {
-        fetchCount++;
-        const tok = decodeURIComponent(String(url).split('id_token=')[1] || '');
-        const bad = { getResponseCode: () => 400, getContentText: () => '{"error":"invalid_token"}' };
-        if (!tok.startsWith('dev.')) return bad;
-        let p;
-        try { p = JSON.parse(Buffer.from(tok.slice(4), 'base64url').toString('utf8')); } catch { return bad; }
-        const body = {
-          aud: p.aud ?? clientId, iss: p.iss ?? 'https://accounts.google.com', email: p.email,
-          email_verified: String(p.email_verified ?? true), exp: String(p.exp ?? Math.floor(Date.now() / 1000) + 3600)
-        };
-        return { getResponseCode: () => 200, getContentText: () => JSON.stringify(body) };
-      }
     }
+
   };
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx, { filename: 'Code.gs' });
@@ -101,14 +82,17 @@ export function createGas({ developer = 'dev@demo.test', clientId = 'test-client
     ctx.setup();
   }
 
+  const tokenFor = (action, email, data) => ctx.session_(action.startsWith('me.') ? 'emp' : 'hr', email, action.startsWith('me.') ? String(data?.code || '') : '').token;
   const doPost = body => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
   return {
     ctx, outbox, props,
     doPost,
-    call: (action, email, data) => doPost({ action, token: email ? devToken(email) : '', data }),
+    /** Call as a logged-in person: me.* actions as that employee on data.code's link, everything else as HR. */
+    call: (action, email, data) => doPost({ action, token: email ? tokenFor(action, email, data) : '', data }),
+    token: (role, email, code) => ctx.session_(role, email, code).token,
     tab: name => sheets.get(name).slice(1).map(r => r.slice()),
     setRaw: (name, rows) => { sheets.set(name, rows.map(r => r.map(String))); },
-    relay: (action, email, data, relayKey = props.get('RELAY_KEY')) => doPost({ action, token: email ? devToken(email) : '', relayKey, data }),
+    relay: (action, email, data, relayKey = props.get('RELAY_KEY')) => doPost({ action, token: email ? tokenFor(action, email, data) : '', relayKey, data }),
     setTab: (name, rows) => { sheets.set(name, [sheets.get(name)[0], ...rows.map(r => r.map(String))]); },
     setSetting: (k, v) => ctx.setSetting_(k, v),
     fetchCount: () => fetchCount,

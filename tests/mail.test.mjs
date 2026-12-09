@@ -5,7 +5,7 @@ import { createGas } from '../dev/gas.mjs';
 import { runSend } from '../api/_relay.js';
 
 const HR = 'hr@demo.test', DEV = 'dev@demo.test';
-const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: 'Sales' }));
+const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: 'Sales', code: `E${1001 + i}` }));
 const ACCOUNT = { host: 'smtp.gmail.com', port: '587', security: 'starttls', user: 'hr.sender@demo.test', pass: 'abcd efgh ijkl mnop', fromName: 'HR Team' };
 
 function drawn(n = 5) {
@@ -30,8 +30,7 @@ function mailer({ refuse = [], badLogin = false } = {}) {
   return { sent, transport };
 }
 const deps = (g, t, relayKey) => ({ guard: async (action, token, data) => g.doPost({ action, token, relayKey: relayKey ?? g.props.get('RELAY_KEY'), data }), transport: t.transport });
-const tok = email => 'dev.' + Buffer.from(JSON.stringify({ email })).toString('base64url');
-const send = (g, t, kind, emails, who = HR, key) => runSend({ token: tok(who), kind, emails }, deps(g, t, key));
+const send = (g, t, kind, emails, who = HR, key) => runSend({ token: g.token('hr', who), kind, emails }, deps(g, t, key));
 
 test('the company list in Sheet1 is copied into Employees, not picked, once', () => {
   const g = createGas({ developer: DEV });
@@ -43,7 +42,7 @@ test('the company list in Sheet1 is copied into Employees, not picked, once', ()
     ['4', 'Amit Again', 'B4', 'ATS-Accounts', 'amit@demo.test', 'Active']
   ]);
   assert.match(g.ctx.importEmployees(), /Added 2 people/);
-  assert.deepEqual(g.tab('Employees'), [['Ragini Demo', 'ragini@demo.test', 'ATS-HR', 'No'], ['Amit Demo', 'amit@demo.test', 'ATS-Accounts', 'No']]);
+  assert.deepEqual(g.tab('Employees'), [['Ragini Demo', 'ragini@demo.test', 'ATS-HR', 'No', 'B1'], ['Amit Demo', 'amit@demo.test', 'ATS-Accounts', 'No', 'B3']]);
   assert.match(g.ctx.importEmployees(), /No new people/);
   assert.ok(g.props.get('RELAY_KEY').length >= 40, 'setup made a relay key');
 });
@@ -138,7 +137,7 @@ test('change notices leave through the SMTP account, and HR never sees whom they
   g.call('hr.saveMail', HR, ACCOUNT);
   const all = people(5).map(p => p.email);
   await send(g, mailer(), 'invite', all);
-  const late = g.call('hr.addLate', HR, { name: 'New Person', email: 'new@demo.test' });
+  const late = g.call('hr.addLate', HR, { name: 'New Person', email: 'new@demo.test', code: 'N1' });
   assert.equal(late.ok, true);
   assert.equal(g.outbox.length, 0, 'not sent by the script');
   assert.ok(!all.some(e => JSON.stringify(late).includes(e)), 'the answer HR gets names no Santa');
@@ -176,15 +175,20 @@ test('someone on the list but not picked can join late after sending', () => {
   assert.equal(g.tab('Draw').length, 5);
 });
 
-test('HR accounts: the developer adds HR on the dashboard; HR cannot lock themselves out', () => {
+test('HR accounts: HR adds a colleague, who gets a first password by e-mail; nobody locks themselves out', () => {
   const g = createGas({ developer: DEV });
+  g.setSetting('HR accounts', 'hr.one@demo.test');
   assert.equal(g.call('hr.overview', 'hr.new@demo.test').code, 'forbidden', 'not listed yet');
-  assert.equal(g.call('hr.saveSettings', DEV, { values: { 'HR accounts': 'not-an-email' } }).code, 'invalid');
-  assert.equal(g.call('hr.saveSettings', DEV, { values: { 'HR accounts': 'HR.New@demo.test, dev@demo.test; hr.new@demo.test' } }).ok, true);
-  assert.equal(g.call('hr.overview', DEV).hrAccounts, 'hr.new@demo.test', 'cleaned, no duplicates, developer left out');
-  assert.equal(g.call('hr.overview', 'hr.new@demo.test').ok, true, 'HR can now open the dashboard');
-  assert.equal(g.call('hr.saveSettings', 'hr.new@demo.test', { values: { 'HR accounts': 'other@demo.test' } }).message, 'You cannot remove your own HR access.');
-  g.call('hr.saveSettings', 'hr.new@demo.test', { values: { 'HR accounts': 'hr.new@demo.test, other@demo.test' } });
-  assert.equal(g.call('hr.overview', 'other@demo.test').ok, true);
+  assert.equal(g.call('hr.saveSettings', 'hr.one@demo.test', { values: { 'HR accounts': 'hr.one@demo.test, not-an-email' } }).code, 'invalid');
+  assert.equal(g.call('hr.saveSettings', 'hr.one@demo.test', { values: { 'HR accounts': 'hr.one@demo.test' } }).message, undefined);
+  const r = g.call('hr.saveSettings', 'hr.one@demo.test', { values: { 'HR accounts': 'HR.One@demo.test, hr.new@demo.test; hr.new@demo.test, dev@demo.test' } });
+  assert.equal(g.call('hr.overview', 'hr.one@demo.test').hrAccounts, 'hr.one@demo.test, hr.new@demo.test', 'cleaned, no duplicates, developer left out');
+  assert.deepEqual(r.passwordsSent, ['hr.new@demo.test'], 'only the new account; hr.one got theirs when first saved');
+  const m = g.outbox.find(x => x.to === 'hr.new@demo.test');
+  assert.match(m.subject, /HR password/);
+  const pw = /Password: (\S+)/.exec(m.body)[1];
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: 'hr.new@demo.test', password: pw } }).ok, true);
+  assert.ok(!JSON.stringify(r).includes(pw), 'the password is not shown to the HR who added them');
+  assert.equal(g.call('hr.saveSettings', 'hr.new@demo.test', { values: { 'HR accounts': 'hr.one@demo.test' } }).message, 'You cannot remove your own HR access.');
   assert.equal(g.call('hr.saveSettings', 'p1@demo.test', { values: { 'HR accounts': 'p1@demo.test' } }).code, 'forbidden', 'employees cannot add themselves');
 });

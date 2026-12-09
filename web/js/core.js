@@ -1,11 +1,10 @@
-// Shared helpers: talking to the guard script, Google sign-in, sending e-mail, small UI bits.
+// Shared helpers: talking to the guard script, password log-in, sending e-mail, small UI bits.
 import { SPRITE } from './icons.js';
 
 const CFG = window.SANTA_CONFIG || {};
 /** On localhost the app talks to the local dev server, which runs the same guard script on a fake sheet. */
 export const DEV = ['localhost', '127.0.0.1'].includes(location.hostname);
 const API = DEV ? '/api' : CFG.apiUrl;
-const TOKEN_KEY = 'santa.idt';
 
 document.body.insertAdjacentHTML('afterbegin', SPRITE);
 if (!document.getElementById('toast')) document.body.insertAdjacentHTML('beforeend', '<div id="toast" role="status" aria-live="polite"></div>');
@@ -57,77 +56,91 @@ export function busy(btn, on, label) {
   else { btn.disabled = false; if (btn.dataset.html) btn.innerHTML = btn.dataset.html; }
 }
 
-/* ---------------------------------------------------------------- sign-in */
+/* ---------------------------------------------------------------- log in (passwords, no Google) */
+// HR: e-mail + their own password. Employees: their personal link + their Employee Code.
+// The guard script answers with a signed session token, kept in this browser tab only (sessionStorage).
+let KIND = 'hr';
+const key = () => 'santa.' + KIND;
+/** Each page says which session it uses: 'hr' (dashboard) or 'emp' (an employee's link). */
+export function useSession(kind) { KIND = kind; }
 function payloadOf(tok) {
-  try {
-    if (tok.startsWith('dev.')) return JSON.parse(atob(tok.slice(4).replace(/-/g, '+').replace(/_/g, '/')));
-    return JSON.parse(decodeURIComponent(escape(atob(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))));
-  } catch { return null; }
+  try { return JSON.parse(decodeURIComponent(escape(atob(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))))); } catch { return null; }
 }
 export function currentUser() {
-  const tok = sessionStorage.getItem(TOKEN_KEY);
+  const tok = sessionStorage.getItem(key());
   if (!tok) return null;
   const p = payloadOf(tok);
-  if (!p || !p.email) return null;
-  const exp = p.exp ? p.exp * 1000 : Number(sessionStorage.getItem(TOKEN_KEY + '.at') || 0) + 3600e3;
-  if (exp - 60e3 < Date.now()) { signOut(); return null; }
-  return { email: String(p.email).toLowerCase(), name: p.name || '', token: tok };
+  if (!p || !p.e || p.r !== KIND) return null;
+  if (p.x - 60e3 < Date.now()) { signOut(); return null; }
+  return { email: String(p.e).toLowerCase(), role: p.r, code: p.c || '', token: tok };
 }
-export function signOut() {
-  sessionStorage.removeItem(TOKEN_KEY);
-  if (!DEV && window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
-}
-function keep(tok) { sessionStorage.setItem(TOKEN_KEY, tok); sessionStorage.setItem(TOKEN_KEY + '.at', String(Date.now())); }
+export function signOut() { sessionStorage.removeItem(key()); }
+const keep = tok => sessionStorage.setItem(key(), tok);
 
-function loadScript(src) {
-  return new Promise((res, rej) => {
-    if ([...document.scripts].some(s => s.src === src)) return res();
-    const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = () => rej(new Error('Could not load Google sign-in. Check the connection.'));
-    document.head.appendChild(s);
-  });
+function loginCard(host, { title, text, icon, fields, button, note, devHint }) {
+  host.innerHTML = `<form class="signin card" id="loginForm" autocomplete="on" novalidate>
+    <div class="si-ic">${ic(icon, 'lg')}</div><h2>${esc(title)}</h2>${text ? `<p class="muted">${text}</p>` : ''}
+    <div class="si-fields">${fields}</div>
+    <div class="msg m-bad" id="loginErr" role="alert" hidden></div>
+    <button class="btn b-berry" type="submit" style="width:100%">${ic('lock')}${esc(button)}</button>
+    ${note ? `<p class="si-note">${note}</p>` : ''}
+    ${DEV && devHint ? `<div class="blueprint-only" style="margin-top:10px;text-align:left">${ic('code')} Local test mode: ${devHint}</div>` : ''}
+  </form>`;
+  const f = $('#loginForm', host), err = $('#loginErr', host);
+  const pw = $('[data-pw]', host), eye = $('[data-eye]', host);
+  if (eye) eye.onclick = () => { pw.type = pw.type === 'password' ? 'text' : 'password'; };
+  setTimeout(() => f.querySelector('input')?.focus(), 0);
+  return { f, err };
 }
-const gisReady = () => DEV ? Promise.resolve() : loadScript('https://accounts.google.com/gsi/client').then(() => new Promise(r => { const w = () => window.google?.accounts ? r() : setTimeout(w, 50); w(); }));
-
-/**
- * Show a sign-in card inside `host` and resolve with the signed-in user.
- * Production: Google's own "Sign in with Google" button. Localhost: a picker of the demo accounts.
- */
-export async function signIn(host, { title = 'Sign in', text = '', icon = 'shield' } = {}) {
-  host.innerHTML = `<div class="signin card"><div class="si-ic">${ic(icon, 'lg')}</div><h2>${esc(title)}</h2>${text ? `<p class="muted">${text}</p>` : ''}<div id="gbtn" class="gbtn"></div><p class="si-note">${ic('lock')} Only your e-mail address is shared with the app.</p></div>`;
-  const slot = $('#gbtn', host);
-  if (DEV) {
-    const list = await fetch('/dev/accounts').then(r => r.json());
-    slot.innerHTML = `<div class="devpick"><div class="blueprint-only">${ic('code')} Local test mode: choose an account (stands in for Google sign-in)</div><select class="inp" id="devAcc">${list.map(a => `<option value="${esc(a.email)}">${esc(a.name)} · ${esc(a.email)}${a.role ? ' (' + esc(a.role) + ')' : ''}</option>`).join('')}</select><button class="btn b-berry" id="devGo">${ic('shield')}Sign in</button></div>`;
-    return new Promise(res => {
-      $('#devGo', host).onclick = () => {
-        const email = $('#devAcc', host).value;
-        keep('dev.' + btoa(JSON.stringify({ email })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
-        res(currentUser());
-      };
-    });
-  }
-  if (!CFG.googleClientId || /PASTE/.test(CFG.googleClientId)) { slot.innerHTML = '<div class="msg m-bad">The app is not set up yet: the Google client ID is missing in config.js.</div>'; return new Promise(() => {}); }
-  await gisReady();
+const pwField = (name, label, extra = '') => `<label class="field">${label}<span class="pw"><input class="inp" name="${name}" type="password" data-pw required ${extra}><button type="button" class="lnk" data-eye aria-label="Show or hide">${ic('eyeoff')}</button></span></label>`;
+function onLogin(f, err, action, toData) {
   return new Promise(res => {
-    google.accounts.id.initialize({
-      client_id: CFG.googleClientId, auto_select: true, cancel_on_tap_outside: false, itp_support: true,
-      callback: r => { keep(r.credential); res(currentUser()); }
-    });
-    google.accounts.id.renderButton(slot, { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with', width: 260 });
-    google.accounts.id.prompt();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const data = toData(Object.fromEntries(new FormData(f).entries()));
+      if (Object.values(data).some(v => !String(v).trim())) { err.hidden = false; err.textContent = 'Fill in every box.'; return; }
+      const b = f.querySelector('[type=submit]'); busy(b, true, 'Checking…'); err.hidden = true;
+      try { const r = await call(action, data); keep(r.token); res(currentUser()); }
+      catch (x) { err.hidden = false; err.textContent = x.message; busy(b, false); }
+    };
   });
+}
+/** The HR log-in card. Resolves with the user once the password is right. */
+export function hrLogin(host) {
+  const { f, err } = loginCard(host, {
+    title: 'HR dashboard', text: 'Log in with your HR e-mail and password.', icon: 'gift', button: 'Log in',
+    fields: `<label class="field">E-mail<input class="inp" name="email" type="email" autocomplete="username" required></label>${pwField('password', 'Password', 'autocomplete="current-password"')}`,
+    note: `${ic('key')} Forgot it? Ask the developer to send a new one.`,
+    devHint: '<b>hr@demo.test</b> with password <b>santa-hr-demo</b>.'
+  });
+  return onLogin(f, err, 'login.hr', v => ({ email: v.email.trim(), password: v.password }));
+}
+/** The employee log-in card for one link. */
+export function empLogin(host, link) {
+  const { f, err } = loginCard(host, {
+    title: 'Your Secret Santa', text: 'Enter your <b>Employee Code</b> to open your page. It is in the e-mail from HR.', icon: 'gift', button: 'Open my page',
+    fields: pwField('password', 'Employee Code', 'autocomplete="off" autocapitalize="characters" spellcheck="false"'),
+    note: `${ic('lock')} This link opens only with the code of the person it was sent to.`,
+    devHint: 'the code is in each e-mail at <a href="/dev" target="_blank">/dev</a> (demo codes look like E1001).'
+  });
+  return onLogin(f, err, 'login.emp', v => ({ code: link, password: v.password }));
 }
 
 /* ---------------------------------------------------------------- the guard script */
 export class ApiError extends Error { constructor(code, message) { super(message); this.code = code; } }
+/** Call the guard script as the logged-in person. */
 export async function api(action, data = {}) {
   const u = currentUser();
-  if (!u) throw new ApiError('signin', 'Sign in with Google first.');
+  if (!u) throw new ApiError('signin', 'Please log in.');
+  try { return await call(action, data, u.token); }
+  catch (e) { if (e.code === 'signin') signOut(); throw e; }
+}
+async function call(action, data, token) {
   if (!API || /PASTE/.test(API)) throw new ApiError('setup', 'The app is not set up yet: the script address is missing in config.js.');
   let r;
   try {
     // text/plain keeps this a "simple" request, so the browser sends no CORS pre-flight (Apps Script cannot answer one).
-    r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, token: u.token, data }) });
+    r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, token, data }) });
   } catch {
     throw new ApiError('network', DEV
       ? 'The local test server is not running. Start it with "npm run dev" in the project folder, then try again.'
@@ -135,10 +148,7 @@ export async function api(action, data = {}) {
   }
   let j;
   try { j = await r.json(); } catch { throw new ApiError('server', 'The server sent something unexpected. Try again.'); }
-  if (!j.ok) {
-    if (j.code === 'signin') signOut();
-    throw new ApiError(j.code || 'server', j.message || 'Something went wrong.');
-  }
+  if (!j.ok) throw new ApiError(j.code || 'server', j.message || 'Something went wrong.');
   return j;
 }
 
@@ -150,7 +160,7 @@ export async function api(action, data = {}) {
  */
 export async function sendMail(kind, emails = []) {
   const u = currentUser();
-  if (!u) throw new ApiError('signin', 'Sign in with Google first.');
+  if (!u) throw new ApiError('signin', 'Please log in.');
   let r;
   try { r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: u.token, kind, emails }) }); }
   catch { throw new ApiError('network', 'Cannot reach the sending service. Check the connection and try again.'); }

@@ -1,5 +1,6 @@
 // HR dashboard: roster, checks, draw, e-mails through HR's SMTP account, progress. HR never sees who buys for whom.
-import { $, $$, esc, ic, ini, colorOf, fmtDate, ago, toast, confetti, busy, signIn, signOut, currentUser, api, sendMail, DEV } from './core.js';
+import { $, $$, esc, ic, ini, colorOf, fmtDate, ago, toast, confetti, busy, hrLogin, useSession, signOut, currentUser, api, sendMail, DEV } from './core.js';
+useSession('hr');
 import { parseList, checkList } from './validate.js';
 
 const S = { user: null, ov: null, view: 'dash', filter: 'all', dept: '', q: '', importOpen: false, importText: '', importMode: 'replace', importIn: true, mail: null, prevKind: 'invite', draftSamples: null };
@@ -11,18 +12,14 @@ async function start() {
   S.user = currentUser();
   if (!S.user) {
     app.innerHTML = '<div class="center" id="si"></div>';
-    S.user = await signIn($('#si'), { title: 'HR dashboard', text: 'Sign in with your HR Google account.', icon: 'gift' });
+    S.user = await hrLogin($('#si'));
   }
   app.innerHTML = '<div class="loading"><span class="spin"></span>Loading the dashboard…</div>';
   try {
     const who = await api('whoami');
-    if (!who.hr) return notHr(who.email);
+    if (!who.hr) { signOut(); toast('This e-mail is no longer an HR account.', 'lock'); return start(); }
     await refresh();
   } catch (e) { fail(e); }
-}
-function notHr(email) {
-  app.innerHTML = `<div class="center"><div class="card signin"><div class="si-ic" style="background:var(--berry-soft);color:var(--berry)">${ic('lock', 'lg')}</div><h2>Not an HR account</h2><p class="muted">You are signed in as <b>${esc(email)}</b>. This dashboard is for the HR accounts set by the developer.</p><p class="muted" style="font-size:13px">Got a Secret Santa e-mail? Open the link in that e-mail instead.</p><button class="btn b-line" id="out">${ic('back')}Use another account</button></div></div>`;
-  $('#out').onclick = () => { signOut(); start(); };
 }
 function fail(e) {
   if (e.code === 'signin') { toast(e.message, 'shield'); return start(); }
@@ -119,7 +116,7 @@ function matches(p) {
   const q = S.q.toLowerCase();
   const f = S.filter;
   return (f === 'all' || (f === 'in' && p.active === 'Yes') || (f === 'out' && p.active === 'No') || (f === 'flag' && p.issues.length) || (f === 'bounce' && p.bounced)) &&
-    (!S.dept || p.dept === S.dept) && (!q || (p.name + ' ' + p.email + ' ' + p.dept).toLowerCase().includes(q));
+    (!S.dept || p.dept === S.dept) && (!q || (p.name + ' ' + p.email + ' ' + p.dept + ' ' + p.code).toLowerCase().includes(q));
 }
 function vEmps() {
   const ov = S.ov, locked = sentOut();
@@ -139,13 +136,13 @@ function vEmps() {
     const box = pick ? `<input type="checkbox" class="rchk" data-pick="${esc(p.email)}" ${p.active === 'Yes' ? 'checked' : ''} aria-label="${esc(p.name || p.email)} is in the roster">` : '';
     const iss = p.issues.length && p.active !== 'Left'
       ? `<div class="iss ${p.active === 'Yes' ? '' : 'soft'}">${ic('alert')}${esc(p.issues.join(' · '))}${p.active === 'Yes' ? '' : ' · not picked, so it does not block the draw'}</div>` : '';
-    return `<div class="erow ${p.active !== 'Yes' ? 'off' : ''}"><div class="nm0">${box}<span class="av" style="background:${colorOf(p.email)}">${esc(ini(p.name))}</span><span>${esc(p.name) || '<i class="muted">No name</i>'}</span></div><div class="em">${esc(p.email)}</div><div class="dp">${esc(p.dept)}</div><div class="stc"><span class="chip ${c}">${l}</span></div><div class="act">${rowActions(p, locked)}</div>${iss}</div>`;
+    return `<div class="erow ${p.active !== 'Yes' ? 'off' : ''}"><div class="nm0">${box}<span class="av" style="background:${colorOf(p.email)}">${esc(ini(p.name))}</span><span>${esc(p.name) || '<i class="muted">No name</i>'}</span></div><div class="em">${esc(p.email)}</div><div class="dp">${esc(p.dept)}${p.code ? `<span class="code">${esc(p.code)}</span>` : ''}</div><div class="stc"><span class="chip ${c}">${l}</span></div><div class="act">${rowActions(p, locked)}</div>${iss}</div>`;
   }).join('');
-  const table = `<div class="tb"><input class="inp" id="q" placeholder="Search name, e-mail, department" value="${esc(S.q)}" style="flex:1;min-width:180px" aria-label="Search">
+  const table = `<div class="tb"><input class="inp" id="q" placeholder="Search name, e-mail, department, code" value="${esc(S.q)}" style="flex:1;min-width:180px" aria-label="Search">
     ${depts.length > 1 ? `<select class="inp" id="dept" aria-label="Department"><option value="">All departments</option>${depts.map(d => `<option ${S.dept === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : ''}</div>
   <div class="tb">${chips.map(([k, l]) => `<button class="fchip ${S.filter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
   ${!locked ? `<div class="rbar"><span>${list.length === ov.people.length ? 'Everyone shown' : `${list.length} shown`}</span><button class="btn b-pine b-sm" id="pickAll" ${toAdd.length ? '' : 'disabled'}>${ic('check')}Pick ${toAdd.length} shown</button><button class="btn b-line b-sm" id="dropAll" ${toRemove.length ? '' : 'disabled'}>${ic('x')}Remove ${toRemove.length} shown</button></div>` : ''}
-  <div class="etable"><div class="erow h"><div>${locked ? '' : 'Roster · '}Name</div><div>E-mail</div><div>Department</div><div>Status</div><div></div></div>${rows || '<div class="empty-state">No one matches.</div>'}</div>`;
+  <div class="etable"><div class="erow h"><div>${locked ? '' : 'Roster · '}Name</div><div>E-mail</div><div>Department · code</div><div>Status</div><div></div></div>${rows || '<div class="empty-state">No one matches.</div>'}</div>`;
   const empty = `<div class="card empty-state">${ic('users', 'lg')}<p><b>No one on the list yet</b></p><p>Paste names and e-mails from a spreadsheet, or upload the CSV template.</p><button class="btn b-berry" id="openImp2">${ic('userplus')}Add people</button></div>`;
   $('#view').innerHTML = head(locked ? 'Employees' : 'Employees and roster', sub, right) +
     (S.importOpen && !locked ? importer() : '') + (ov.people.length ? table : (S.importOpen ? '' : empty));
@@ -182,10 +179,10 @@ async function setRoster(emails, on, undo, btn) {
 function importer() {
   return `<div class="card importer" style="margin-bottom:14px"><div class="bh" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>${ic('userplus')} Add people</b><button class="lnk" id="impClose">Close</button></div>
   <div class="g2" style="gap:14px"><div>
-    <label class="muted" for="impTa" style="font-size:12px;font-weight:700">Paste rows: Name, Email, Department (one person per line)</label>
-    <textarea id="impTa" spellcheck="false" placeholder="Name,Email,Department&#10;Aarav Mehta,aarav.mehta@school.org,Finance">${esc(S.importText)}</textarea>
+    <label class="muted" for="impTa" style="font-size:12px;font-weight:700">Paste rows: Name, Email, Department, Employee Code (one person per line)</label>
+    <textarea id="impTa" spellcheck="false" placeholder="Name,Email,Department,Employee Code&#10;Aarav Mehta,aarav.mehta@demo.test,Finance,E1001">${esc(S.importText)}</textarea>
     <div class="drop" id="drop" tabindex="0" role="button">${ic('sheet')} Or drop the CSV file here, or click to choose it<input type="file" id="file" accept=".csv,text/csv,.txt" hidden></div>
-    <div style="font-size:12px;margin:6px 0 0"><a href="/Secret-Santa_Employee_List_Template.csv" download>${ic('sheet')} Download the template</a> (Name, Email, Department)</div>
+    <div style="font-size:12px;margin:6px 0 0"><a href="/Secret-Santa_Employee_List_Template.csv" download>${ic('sheet')} Download the template</a> (Name, Email, Department, Employee Code: it is their password)</div>
     <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0 0;cursor:pointer"><input type="checkbox" id="impIn" ${S.importIn ? 'checked' : ''}> Put them in the roster now (untick to pick later)</label>
     <div class="seg" role="radiogroup" aria-label="Import mode">${[['replace', 'Replace the list'], ['add', 'Add to the list']].map(([k, l]) => `<button role="radio" aria-checked="${S.importMode === k}" data-mode="${k}" class="${S.importMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
   </div><div><div class="chksum" id="impSum"></div><div class="chkl" id="impList"></div>
@@ -198,7 +195,8 @@ function bindImporter() {
     S.importText = ta.value;
     const { rows, headerSkipped } = parseList(ta.value);
     const existing = S.importMode === 'add' ? S.ov.people.map(p => p.email) : [];
-    const r = checkList(rows, { existing });
+    const existingCodes = S.importMode === 'add' ? S.ov.people.map(p => p.code).filter(Boolean) : [];
+    const r = checkList(rows, { existing, existingCodes });
     $('#impSum').innerHTML = rows.length ? `<b>${rows.length}</b> row${rows.length === 1 ? '' : 's'} · <span class="chip c-ok">${ic('check')}${r.ready} ready</span> · <span class="chip ${r.bad ? 'c-bad' : 'c-none'}">${ic(r.bad ? 'alert' : 'check')}${r.bad} need${r.bad === 1 ? 's' : ''} fixing</span>${headerSkipped ? ' <span class="muted" style="font-size:12px">· header skipped</span>' : ''}` : '<span class="muted">Paste rows or drop a CSV to check them.</span>';
     const total = S.importMode === 'add' ? inDrawList().length + r.ready : r.ready;
     $('#impList').innerHTML = (rows.length && total < 3 ? `<div class="msg m-bad">${ic('alert')} The draw needs at least 3 people.</div>` : '') +
@@ -221,7 +219,7 @@ function bindImporter() {
     const { rows, bad } = check(); if (bad) return;
     if (S.importMode === 'replace' && S.ov.people.length && !await confirmDlg('Replace the whole list?', `The current ${S.ov.people.length} people are replaced by these ${rows.length}.${drawn() ? ' The draw is cleared too.' : ''}`, 'Replace')) return;
     if (S.importMode === 'add' && drawn() && !await confirmDlg('Clear the draw?', 'Adding people before the e-mails go out clears the draw, and you run it again.', 'Add and clear the draw')) return;
-    const r = await act(() => api('hr.saveEmployees', { rows: rows.map(({ name, email, dept }) => ({ name, email, dept })), mode: S.importMode, inRoster: S.importIn }), e.currentTarget, 'Saving…');
+    const r = await act(() => api('hr.saveEmployees', { rows: rows.map(({ name, email, dept, code }) => ({ name, email, dept, code })), mode: S.importMode, inRoster: S.importIn }), e.currentTarget, 'Saving…');
     if (!r) return;
     if (!r.saved) { toast('The script found problems. Check the flagged rows.', 'alert'); return; }
     S.importOpen = false; S.importText = '';
@@ -377,7 +375,7 @@ function vMailSet() {
       <div class="muted" style="font-size:12px;margin-top:8px">Budget, gift day, place and the gift box date come from <button type="button" class="lnk" id="toSet">Settings</button>.</div>
     </form>
     <div class="box"><div class="bh">${ic('mail')} Every e-mail contains</div>
-      <ul class="has">${['A greeting with the person\'s first name', 'The opening line, then your message (first e-mail only)', 'A button with <b>their own private link</b>, which opens only when they sign in with Google as that address', 'A note to sign in with that e-mail address and not to forward the link', `The details from Settings: budget ${esc(s.currency)}${esc(s.budget)}, gift day, place${s.revealFrom ? ', gift box date' : ''}`, `"Keep it a secret!" and your sign-off (${esc(s.signOff)})`].map(t => `<li>${ic('check')}<span>${t}</span></li>`).join('')}</ul>
+      <ul class="has">${['A greeting with the person\'s first name', 'The opening line, then your message (first e-mail only)', 'A button with <b>their own private link</b>', '<b>Their password: their Employee Code</b> (the link opens only with it)', 'A note not to forward the e-mail', `The details from Settings: budget ${esc(s.currency)}${esc(s.budget)}, gift day, place${s.revealFrom ? ', gift box date' : ''}`, `"Keep it a secret!" and your sign-off (${esc(s.signOff)})`].map(t => `<li>${ic('check')}<span>${t}</span></li>`).join('')}</ul>
       <div class="muted" style="font-size:12px">It never says who buys for whom. Three kinds go out: the first e-mail, a reminder for people who have not opened their page, and "your person has changed" when someone joins or leaves late.</div></div>
   </div>
   <div><div class="seg" role="tablist" aria-label="Which e-mail" style="margin-bottom:10px">${[['invite', 'First e-mail'], ['remind', 'Reminder'], ['change', 'Person changed']].map(([k, l]) => `<button type="button" class="${S.prevKind === k ? 'on' : ''}" data-pk="${k}" role="tab" aria-selected="${S.prevKind === k}">${l}</button>`).join('')}</div>
@@ -439,8 +437,8 @@ async function fixEmail(email) {
 }
 async function lateJoiner(email) {
   const known = typeof email === 'string' ? S.ov.people.find(x => x.email === email) : null;
-  const v = known ? (await confirmDlg(`Add ${known.name} to the draw?`, 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', 'Add to the loop') ? { name: known.name, email: known.email, dept: known.dept } : null)
-    : await formDlg('Add a late joiner', 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', [['name', 'Name', 'text', ''], ['email', 'E-mail they sign in to Google with', 'email', ''], ['dept', 'Department (optional)', 'text', '']], 'Add to the loop');
+  const v = known ? (await confirmDlg(`Add ${known.name} to the draw?`, 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', 'Add to the loop') ? { name: known.name, email: known.email, dept: known.dept, code: known.code } : null)
+    : await formDlg('Add a late joiner', 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', [['name', 'Name', 'text', ''], ['email', 'E-mail', 'email', ''], ['code', 'Employee Code (their password)', 'text', ''], ['dept', 'Department (optional)', 'text', '']], 'Add to the loop');
   if (!v) return;
   const r = await act(() => api('hr.addLate', v));
   if (r) { await flushNotices(); toast(`${r.name} is in. One Santa was told about the change.`, 'userplus'); await sendFlow({ emails: [r.email], title: `Send ${r.name.split(' ')[0]} their e-mail?` }); }
@@ -468,14 +466,30 @@ function vSet() {
     <label class="field">Show each person their Santa on gift day<select class="inp" name="Show Santa on gift day"><option ${s.showSanta ? 'selected' : ''}>Yes</option><option ${s.showSanta ? '' : 'selected'}>No</option></select></label>
     <label class="field">Anonymous chat<select class="inp" name="Chat"><option ${s.chat ? 'selected' : ''}>On</option><option ${s.chat ? '' : 'selected'}>Off</option></select></label>
   </div>
-  <label class="field" for="f_hr">HR accounts: the Google e-mails that can open this dashboard (comma-separated)<input class="inp" id="f_hr" name="HR accounts" type="text" value="${esc(S.ov.hrAccounts)}" placeholder="hr.person@ramagyagroup.com" autocomplete="off"></label>
-  <div class="muted" style="font-size:12.5px;margin:0 0 12px">Each HR person signs in with that address, then sets up the sending e-mail and its App Password under E-mail setup.</div>
-  <button class="btn b-berry" type="submit">${ic('check')}Save settings</button></form>`;
+  <label class="field" for="f_hr">HR accounts: the e-mails that can log in to this dashboard (comma-separated)<input class="inp" id="f_hr" name="HR accounts" type="text" value="${esc(S.ov.hrAccounts)}" placeholder="hr.person@ramagyagroup.com" autocomplete="off"></label>
+  <div class="muted" style="font-size:12.5px;margin:0 0 12px">A new HR account gets a first password by e-mail when you save. They then set up the sending e-mail and its App Password under E-mail setup.</div>
+  <button class="btn b-berry" type="submit">${ic('check')}Save settings</button></form>
+  <form class="card" id="pwForm" style="max-width:720px;margin-top:14px" autocomplete="on"><div class="bh">${ic('key')} Change my password <span class="muted" style="font-weight:400;font-size:12px;margin-left:6px">${esc(S.user.email)}</span></div>
+    <input type="email" name="username" value="${esc(S.user.email)}" autocomplete="username" hidden>
+    <div class="g2" style="gap:4px 16px">
+      <label class="field">Current password<input class="inp" name="current" type="password" autocomplete="current-password" required></label><span></span>
+      <label class="field">New password (8 or more characters)<input class="inp" name="next" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="field">New password again<input class="inp" name="again" type="password" autocomplete="new-password" minlength="8" required></label>
+    </div><button class="btn b-line" type="submit">${ic('key')}Change password</button></form>`;
   $('#setForm').onsubmit = async e => {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(e.target).entries());
     const r = await act(() => api('hr.saveSettings', { values }), e.submitter);
-    if (r) { toast('Settings saved.', 'check'); S.mail = null; }
+    if (r) { toast(r.passwordsSent?.length ? `Settings saved. A first password was e-mailed to ${r.passwordsSent.join(', ')}.` : 'Settings saved.', 'check'); S.mail = null; }
+  };
+  $('#pwForm').onsubmit = async e => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(e.target).entries());
+    if (v.next !== v.again) return toast('The two new passwords are not the same.', 'alert');
+    busy(e.submitter, true, 'Saving…');
+    try { const r = await api('hr.changePassword', { current: v.current, next: v.next }); sessionStorage.setItem('santa.hr', r.token); e.target.reset(); toast('Password changed.', 'check'); }
+    catch (x) { toast(x.message, 'alert'); }
+    busy(e.submitter, false);
   };
 }
 

@@ -1,10 +1,10 @@
 // Tests for apps-script/Code.gs, run in Node with stand-in Google services.  Run: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGas, devToken } from '../dev/gas.mjs';
+import { createGas } from '../dev/gas.mjs';
 
 const HR = 'hr@demo.test', DEV = 'dev@demo.test';
-const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: i % 2 ? 'Sales' : 'Finance' }));
+const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: i % 2 ? 'Sales' : 'Finance', code: `E${1001 + i}` }));
 
 function fresh(n = 6) {
   const g = createGas({ developer: DEV });
@@ -37,32 +37,39 @@ test('setup makes the 7 tabs and a secret key', () => {
   assert.ok(g.props.get('SECRET_KEY').length >= 40);
 });
 
-test('sign-in is required and checked', () => {
+test('a session is required, signed and time-limited', () => {
   const g = fresh(3);
   assert.equal(g.doPost({ action: 'whoami' }).code, 'signin');
   assert.equal(g.doPost({ action: 'whoami', token: 'not-a-token' }).code, 'signin');
-  assert.equal(g.doPost({ action: 'whoami', token: devToken(HR, { aud: 'other-app' }) }).code, 'signin');
-  assert.equal(g.doPost({ action: 'whoami', token: devToken(HR, { exp: 1000 }) }).code, 'signin');
-  assert.equal(g.doPost({ action: 'whoami', token: devToken(HR, { email_verified: false }) }).code, 'signin');
-  const w = g.call('whoami', HR);
+  const t = g.token('hr', HR);
+  const [, body, sig] = t.split('.');
+  const forged = Buffer.from(JSON.stringify({ r: 'hr', e: HR, c: '', x: Date.now() + 9e6, v: 0 })).toString('base64url');
+  assert.equal(g.doPost({ action: 'whoami', token: `s1.${forged}.${sig}` }).code, 'signin', 'a changed token is refused');
+  const old = Buffer.from(JSON.stringify({ r: 'hr', e: HR, c: '', x: 1000, v: 0 })).toString('base64url');
+  assert.equal(g.doPost({ action: 'whoami', token: `s1.${old}.${g.ctx.sign_(old)}` }).code, 'signin', 'an expired token is refused');
+  const w = g.doPost({ action: 'whoami', token: `s1.${body}.${sig}` });
   assert.equal(w.ok, true); assert.equal(w.hr, true);
 });
 
-test('only HR (and the developer) can use HR actions', () => {
+test('only HR can use HR actions', () => {
   const g = fresh(3);
   assert.equal(g.call('hr.overview', 'p1@demo.test').code, 'forbidden');
   assert.equal(g.call('hr.draw', 'stranger@elsewhere.test').code, 'forbidden');
-  assert.equal(g.call('hr.overview', DEV).ok, true);
+  assert.equal(g.call('hr.overview', DEV).code, 'forbidden', 'the developer has no dashboard login');
+  // an employee session for an HR person's e-mail is still not an HR session
+  assert.equal(g.doPost({ action: 'hr.overview', token: g.token('emp', HR, 'x') }).code, 'forbidden');
 });
 
 test('the list is checked before saving', () => {
   const g = fresh(0);
   const r = g.call('hr.saveEmployees', HR, { rows: [
-    { name: '', email: 'a@demo.test' }, { name: 'B', email: 'b@demo' }, { name: 'C', email: 'c@demo.test' },
-    { name: 'C2', email: 'C@demo.test' }, { name: 'Dev', email: DEV }] });
+    { name: '', email: 'a@demo.test', code: 'A1' }, { name: 'B', email: 'b@demo', code: 'B1' }, { name: 'C', email: 'c@demo.test', code: 'C1' },
+    { name: 'C2', email: 'C@demo.test', code: 'C2' }, { name: 'Dev', email: DEV, code: 'D1' }, { name: 'E', email: 'e@demo.test' }, { name: 'F', email: 'f@demo.test', code: 'c1' }] });
   assert.equal(r.saved, false);
-  assert.deepEqual(r.bad.map(b => b.row), [1, 2, 4, 5]);
+  assert.deepEqual(r.bad.map(b => b.row), [1, 2, 4, 5, 6, 7]);
   assert.match(r.bad[3].issues[0], /organiser only/);
+  assert.match(r.bad[4].issues[0], /Employee code is blank/);
+  assert.match(r.bad[5].issues[0], /Same employee code/);
   assert.equal(g.tab('Employees').length, 0, 'nothing saved');
 });
 
@@ -101,7 +108,7 @@ test('HR overview carries counts, never pairs', () => {
   assert.equal(o.people.length, 5);
   const m = pairs(g), s = JSON.stringify(o);
   assert.ok(!/giftee|"santa"/i.test(s));
-  for (const p of o.people) assert.deepEqual(Object.keys(p).sort(), ['active', 'bounced', 'dept', 'email', 'inDraw', 'issues', 'name', 'opened', 'reminders', 'revealed', 'sent', 'wish']);
+  for (const p of o.people) assert.deepEqual(Object.keys(p).sort(), ['active', 'bounced', 'code', 'dept', 'email', 'inDraw', 'issues', 'name', 'opened', 'reminders', 'revealed', 'sent', 'wish']);
   assert.ok(Object.keys(m).length === 5);
 });
 
@@ -195,7 +202,7 @@ test('sending: list, mark sent, reminders, bounce and fix', () => {
 
 test('editing the list before sending clears the draw', () => {
   const g = fresh(4); g.call('hr.draw', HR);
-  const r = g.call('hr.saveEmployees', HR, { rows: [{ name: 'New', email: 'new@demo.test' }], mode: 'add' });
+  const r = g.call('hr.saveEmployees', HR, { rows: [{ name: 'New', email: 'new@demo.test', code: 'N1' }], mode: 'add' });
   assert.equal(r.drawCleared, true); assert.equal(g.tab('Draw').length, 0);
   assert.equal(g.call('hr.setActive', HR, { email: 'p1@demo.test', active: false }).drawCleared, false);
   g.call('hr.draw', HR);
@@ -206,7 +213,7 @@ test('a late joiner slots into the loop; one santa is told by the script, not HR
   const g = fresh(5); g.call('hr.draw', HR);
   const l = g.call('hr.sendList', HR, {}); g.call('hr.markSent', HR, { sent: l.recipients.map(r => r.email) });
   const before = pairs(g);
-  const r = g.call('hr.addLate', HR, { name: 'Late Comer', email: 'late@demo.test', dept: 'IT' });
+  const r = g.call('hr.addLate', HR, { name: 'Late Comer', email: 'late@demo.test', dept: 'IT', code: 'L900' });
   assert.equal(r.ok, true); assert.ok(r.code);
   assert.ok(!JSON.stringify(r).match(/p\d@demo/), 'HR is not told whose person changed');
   const after = pairs(g);
@@ -252,12 +259,50 @@ test('gift day: three guesses, then the santa is shown', () => {
   assert.equal(g.call('me.page', other, { code: c2 }).guess.right, true);
 });
 
-test('sign-in results are cached so Google is asked once per token', () => {
+test('HR logs in with e-mail and password; wrong tries are limited', () => {
   const g = fresh(3);
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'x' } }).message, 'This HR account has no password yet. Ask the developer to run setHrPasswords in the script.');
   g.clearCache();
-  const n = g.fetchCount();
-  g.call('whoami', HR); g.call('whoami', HR); g.call('whoami', HR);
-  assert.equal(g.fetchCount() - n, 1);
+  g.ctx.setHrPasswords();
+  const mail = g.outbox.find(m => m.to === HR);
+  const pw = /Password: (\S+)/.exec(mail.body)[1];
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: 'p1@demo.test', password: pw } }).code, 'signin', 'not an HR account');
+  const ok = g.doPost({ action: 'login.hr', data: { email: ' HR@demo.test ', password: pw } });
+  assert.equal(ok.ok, true);
+  assert.equal(g.doPost({ action: 'hr.overview', token: ok.token }).ok, true);
+  assert.ok(!(g.props.get('HR_PASSWORDS') || '').includes(pw), 'stored hashed');
+  // change it: the old session stops working
+  assert.equal(g.doPost({ action: 'hr.changePassword', token: ok.token, data: { current: 'nope', next: 'longenough1' } }).code, 'invalid');
+  assert.equal(g.doPost({ action: 'hr.changePassword', token: ok.token, data: { current: pw, next: 'short' } }).code, 'invalid');
+  const ch = g.doPost({ action: 'hr.changePassword', token: ok.token, data: { current: pw, next: 'Santa-2026!' } });
+  assert.equal(ch.ok, true);
+  assert.equal(g.doPost({ action: 'hr.overview', token: ok.token }).code, 'signin');
+  assert.equal(g.doPost({ action: 'hr.overview', token: ch.token }).ok, true);
+  // five wrong tries lock the account for a while
+  for (let i = 0; i < 5; i++) assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'wrong' + i } }).code, 'signin');
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'Santa-2026!' } }).code, 'limit');
+  g.clearCache();
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'Santa-2026!' } }).ok, true);
+  // removed from HR accounts: the session no longer opens the dashboard
+  g.setSetting('HR accounts', 'other@demo.test');
+  assert.equal(g.doPost({ action: 'hr.overview', token: ch.token }).code, 'forbidden');
+});
+
+test('an employee logs in with the link and their Employee code', () => {
+  const g = fresh(4); g.call('hr.draw', HR); g.clearCache();
+  const link = codeOf(g, 'p2@demo.test');
+  const bad = g.doPost({ action: 'login.emp', data: { code: link, password: 'E1001' } });
+  assert.equal(bad.code, 'signin', "someone else's code does not open it");
+  assert.equal(g.doPost({ action: 'login.emp', data: { code: 'nope', password: 'E1002' } }).code, 'not_found');
+  const ok = g.doPost({ action: 'login.emp', data: { code: link, password: ' e1002 ' } });
+  assert.equal(ok.ok, true, 'case and spaces do not matter');
+  assert.equal(ok.email, 'p2@demo.test');
+  assert.equal(g.doPost({ action: 'me.page', token: ok.token, data: { code: link } }).ok, true);
+  assert.equal(g.doPost({ action: 'me.page', token: ok.token, data: { code: codeOf(g, 'p3@demo.test') } }).code, 'signin', 'one login opens one link');
+  assert.equal(g.doPost({ action: 'hr.overview', token: ok.token }).code, 'forbidden');
+  assert.equal(g.call('hr.overview', HR).wrongOpens, 1, 'the wrong try is counted for HR to see');
+  for (let i = 0; i < 4; i++) g.doPost({ action: 'login.emp', data: { code: link, password: 'X' + i } });
+  assert.equal(g.doPost({ action: 'login.emp', data: { code: link, password: 'E1002' } }).code, 'limit');
 });
 
 test('next year: a copy with the Draw tab cleared is open for a new draw', () => {
@@ -272,7 +317,7 @@ test('next year: a copy with the Draw tab cleared is open for a new draw', () =>
 test('roster: HR picks who is in; blank Active means not picked', () => {
   const g = fresh(0);
   // a list typed straight into the sheet, Active left blank, one bad row that HR will not pick
-  g.setTab('Employees', [...people(6).map(p => [p.name, p.email, p.dept, '']), ['Broken Row', 'broken@nowhere', 'IT', '']]);
+  g.setTab('Employees', [...people(6).map(p => [p.name, p.email, p.dept, '', p.code]), ['Broken Row', 'broken@nowhere', 'IT', '', 'BR1']]);
   let o = g.call('hr.overview', HR);
   assert.equal(o.people.filter(p => p.active === 'Yes').length, 0, 'nobody in the roster yet');
   assert.equal(g.call('hr.draw', HR).code, 'invalid', 'fewer than 3 picked');
