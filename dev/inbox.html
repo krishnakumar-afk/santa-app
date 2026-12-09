@@ -7,7 +7,7 @@
 <body><div class="wrap0">
 <div class="eyebrow">Local test mode only · never deployed</div>
 <h2>Test inbox and sheet</h2>
-<p class="lead">Every e-mail "sent" by HR's Gmail or by the script lands here. Open a link, then sign in as the person it was sent to (or as someone else, to see the block).</p>
+<p class="lead">Every e-mail "sent" through HR's mail account (SMTP) or by the script lands here. Open a link, then sign in as the person it was sent to (or as someone else, to see the block).</p>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
   <a class="btn b-berry b-sm" href="/hr" target="_blank">Open HR dashboard</a>
   <button class="btn b-line b-sm" id="gd">Pretend it is gift day</button>
@@ -22,7 +22,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 let tab='Employees';
 async function load(){
   const m=await fetch('/dev/outbox').then(r=>r.json());
-  document.getElementById('mails').innerHTML=m.length?m.map(x=>`<div class="m"><b>${esc(x.subject)}</b><br><span class="muted">${x.via==='script'?'From the script (sheet owner)':'From HR\'s Gmail'} → ${esc(x.to)} · ${new Date(x.at).toLocaleTimeString()}</span><pre>${esc(x.body).replace(/(https?:\/\/\S+)/g,'<a href="$1" target="_blank">$1</a>')}</pre></div>`).join(''):'<p class="muted">Nothing sent yet.</p>';
+  document.getElementById('mails').innerHTML=m.length?m.map(x=>`<div class="m"><b>${esc(x.subject)}</b><br><span class="muted">${x.via==='script'?'From the script (sheet owner)':'From '+esc(x.from||'HR')+' (SMTP)'} → ${esc(x.to)} · ${new Date(x.at).toLocaleTimeString()}</span><pre>${esc(x.body).replace(/(https?:\/\/\S+)/g,'<a href="$1" target="_blank">$1</a>')}</pre></div>`).join(''):'<p class="muted">Nothing sent yet.</p>';
   const s=await fetch('/dev/sheet').then(r=>r.json());
   document.getElementById('tabs').innerHTML=Object.keys(s).map(k=>`<button class="fchip ${k===tab?'on':''}" data-t="${k}">${k}</button>`).join('');
   document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;load()});

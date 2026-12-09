@@ -1,9 +1,8 @@
-// HR dashboard: list, checks, draw, e-mails from HR's Gmail, progress. HR never sees who buys for whom.
-import { $, $$, esc, ic, ini, colorOf, fmtDate, ago, toast, confetti, busy, signIn, signOut, currentUser, api, gmailAccess, gmailSend, DEV } from './core.js';
+// HR dashboard: roster, checks, draw, e-mails through HR's SMTP account, progress. HR never sees who buys for whom.
+import { $, $$, esc, ic, ini, colorOf, fmtDate, ago, toast, confetti, busy, signIn, signOut, currentUser, api, sendMail, DEV } from './core.js';
 import { parseList, checkList } from './validate.js';
-import { inviteMail } from './mail.js';
 
-const S = { user: null, ov: null, view: 'dash', filter: 'all', dept: '', q: '', importOpen: false, importText: '', importMode: 'replace', importIn: true };
+const S = { user: null, ov: null, view: 'dash', filter: 'all', dept: '', q: '', importOpen: false, importText: '', importMode: 'replace', importIn: true, mail: null, prevKind: 'invite', draftSamples: null };
 const STAGES = [['bulb', 'Thinking'], ['cart', 'Bought'], ['box', 'Wrapped'], ['gift', 'Ready']];
 const app = $('#app');
 
@@ -61,7 +60,7 @@ function statusOf(p) {
 }
 
 /* ---------------------------------------------------------------- shell */
-const VIEWS = [['dash', 'chart', 'Dashboard'], ['emps', 'users', 'Employees'], ['draw', 'shuffle', 'The draw'], ['mail', 'mail', 'E-mails'], ['set', 'key', 'Settings']];
+const VIEWS = [['dash', 'chart', 'Dashboard'], ['emps', 'users', 'Employees'], ['draw', 'shuffle', 'The draw'], ['mail', 'send', 'E-mails'], ['mailset', 'mail', 'E-mail setup'], ['set', 'key', 'Settings']];
 function render() {
   const ov = S.ov, fl = flagged().length, bounced = ov.people.filter(p => p.bounced).length;
   const badge = { emps: fl, mail: bounced + (drawn() && !sentOut() ? 0 : 0), dash: ov.reported.length };
@@ -75,7 +74,7 @@ function render() {
 </div>`;
   $$('.nv').forEach(b => b.onclick = () => { S.view = b.dataset.view; render(); window.scrollTo(0, 0); });
   $('#signout').onclick = () => { signOut(); start(); };
-  ({ dash: vDash, emps: vEmps, draw: vDraw, mail: vMail, set: vSet })[S.view]();
+  ({ dash: vDash, emps: vEmps, draw: vDraw, mail: vMail, mailset: vMailSet, set: vSet })[S.view]();
 }
 const head = (t, sub, right = '') => `<div class="ph"><div><h4>${t}</h4><small>${sub}</small></div><div style="display:flex;gap:8px;flex-wrap:wrap">${right}</div></div>`;
 
@@ -149,7 +148,7 @@ function vEmps() {
   $('#view').innerHTML = head(locked ? 'Employees' : 'Employees and roster', sub, right) +
     (S.importOpen && !locked ? importer() : '') + (ov.people.length ? table : (S.importOpen ? '' : empty));
   const oi = $('#openImp') || $('#openImp2'); if (oi) oi.onclick = () => { S.importOpen = true; render(); };
-  const late = $('#late'); if (late) late.onclick = lateJoiner;
+  const late = $('#late'); if (late) late.onclick = () => lateJoiner();
   const qi = $('#q'); if (qi) qi.oninput = () => { S.q = qi.value; const pos = qi.selectionStart; vEmps(); const nq = $('#q'); nq.focus(); nq.setSelectionRange(pos, pos); };
   const ds = $('#dept'); if (ds) ds.onchange = () => { S.dept = ds.value; vEmps(); };
   $$('[data-f]').forEach(b => b.onclick = () => { S.filter = b.dataset.f; vEmps(); });
@@ -159,10 +158,12 @@ function vEmps() {
   $$('[data-fix]').forEach(b => b.onclick = () => fixEmail(b.dataset.fix));
   $$('[data-bounce]').forEach(b => b.onclick = () => act(() => api('hr.markBounced', { email: b.dataset.bounce }), b));
   $$('[data-leave]').forEach(b => b.onclick = () => leave(b.dataset.leave));
+  $$('[data-late]').forEach(b => b.onclick = () => lateJoiner(b.dataset.late));
   if (S.importOpen && !locked) bindImporter();
 }
 function rowActions(p, locked) {
-  if (p.active === 'Left' || !locked || !p.inDraw) return '';
+  if (!locked) return '';
+  if (!p.inDraw) return p.active === 'Left' ? '' : `<button class="lnk" data-late="${esc(p.email)}">Add to the draw</button>`;
   return `${p.bounced ? '' : `<button class="lnk" data-bounce="${esc(p.email)}">Mark bounced</button>`}<button class="lnk" data-fix="${esc(p.email)}">Fix e-mail</button><button class="lnk" data-leave="${esc(p.email)}">Leaves</button>`;
 }
 /** Put people in or out of the roster (one or many). Before the e-mails go out this clears an existing draw. */
@@ -258,62 +259,172 @@ function vDraw() {
 
 /* ---------------------------------------------------------------- e-mails */
 function vMail() {
-  const ov = S.ov, people = inDrawList().filter(p => p.inDraw), unsent = people.filter(p => !p.sent), bounced = people.filter(p => p.bounced);
-  const sample = people[0] ? inviteMail(ov.settings, { name: people[0].name, email: people[0].email, code: 'xxxxxxxxxxxx' }) : null;
-  $('#view').innerHTML = head('E-mails', `Sent from your own Gmail (${esc(S.user.email)}), one personal link per person.`) +
-  (!drawn() ? `<div class="card empty-state">${ic('shuffle', 'lg')}<p><b>Run the draw first</b></p><button class="btn b-berry" id="toDraw">Go to the draw</button></div>` :
+  const ov = S.ov, m = S.mail, people = inDrawList().filter(p => p.inDraw), unsent = people.filter(p => !p.sent), bounced = people.filter(p => p.bounced);
+  if (!m) { $('#view').innerHTML = head('E-mails', 'Loading…'); loadMail().then(() => S.view === 'mail' && vMail()); return; }
+  const ready = m.smtp.ready, sample = m.samples.invite;
+  const from = ready ? `${esc(m.smtp.fromName || ov.settings.event)} &lt;${esc(m.smtp.user)}&gt;` : '';
+  $('#view').innerHTML = head('E-mails', ready ? `Sent from ${from}, one personal link per person.` : 'Set up the sending account first.', `<button class="btn b-line b-sm" id="toSetup">${ic('mail')}E-mail setup</button>`) +
+  (!ready ? `<div class="card empty-state">${ic('mail', 'lg')}<p><b>No sending account yet</b></p><p>Enter the e-mail ID and password the e-mails go out from, then send yourself a test.</p><button class="btn b-berry" id="toSetup2">${ic('key')}Set up e-mail</button></div>` :
+  !drawn() ? `<div class="card empty-state">${ic('shuffle', 'lg')}<p><b>Run the draw first</b></p><button class="btn b-berry" id="toDraw">Go to the draw</button></div>` :
   `<div class="g21"><div class="stack16">
     <div class="box"><div class="bh">${ic('send')} Send</div>
       <div class="mini"><span>Not sent yet</span><b>${unsent.length}</b></div>
       <div class="mini"><span>Sent</span><b>${people.length - unsent.length}</b></div>
       <div class="mini"><span>Bounced</span><b>${bounced.length}</b></div>
-      ${unsent.length ? `<button class="btn b-berry" id="sendAll" style="width:100%;margin-top:10px">${ic('send')}Send ${unsent.length} e-mail${unsent.length === 1 ? '' : 's'} from my Gmail</button>` : `<div class="msg m-ok">${ic('check')} Everyone has their e-mail.</div>`}
-      <div class="muted" style="font-size:12px;margin-top:8px">Google asks you once to allow "send e-mail on your behalf". The e-mails appear in your Sent folder; the links in them open only for the person they were sent to.</div>
+      ${unsent.length ? `<button class="btn b-berry" id="sendAll" style="width:100%;margin-top:10px">${ic('send')}Send ${unsent.length} e-mail${unsent.length === 1 ? '' : 's'}</button>` : `<div class="msg m-ok">${ic('check')} Everyone has their e-mail.</div>`}
+      <div class="muted" style="font-size:12px;margin-top:8px">${m.smtp.testedAt ? `Test e-mail went through ${ago(m.smtp.testedAt)}.` : `<b>Tip:</b> send yourself a test from E-mail setup first.`} The links open only for the person they were sent to.</div>
     </div>
     ${bounced.length ? `<div class="box"><div class="bh">${ic('alert')} Bounced</div>${bounced.map(p => `<div class="mini"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(p.name)} · <span class="muted">${esc(p.email)}</span></span><button class="btn b-line b-xs" data-fix="${esc(p.email)}">Fix and resend</button></div>`).join('')}</div>` : ''}
     <div class="box"><div class="bh">${ic('bell')} Reminders</div><div class="muted" style="font-size:13px">For people who have the e-mail but have not revealed their person yet.</div>
       <button class="btn b-gold b-sm" id="remind" style="margin-top:8px" ${people.some(p => p.sent && !p.revealed && !p.bounced) ? '' : 'disabled'}>${ic('bell')}Send reminders</button></div>
   </div>
-  <div class="mailprev"><div class="mh"><b>To:</b> ${esc(sample?.to)}<br><b>Subject:</b> ${esc(sample?.subject)}<br><span>Preview. Each person gets their own link.</span></div><iframe title="E-mail preview" sandbox="" style="width:100%;height:480px;border:0;background:#fbf7f1" srcdoc="${esc('<body style="margin:0;padding:14px;background:#fbf7f1">' + (sample?.html || '') + '</body>')}"></iframe></div></div>`);
-  const td = $('#toDraw'); if (td) td.onclick = () => { S.view = 'draw'; render(); };
+  ${mailPreview(sample, 'Preview. Each person gets their own name and link.')}</div>`);
+  [['#toSetup', 'mailset'], ['#toSetup2', 'mailset'], ['#toDraw', 'draw']].forEach(([id, v]) => { const b = $(id); if (b) b.onclick = () => { S.view = v; render(); }; });
   const sa = $('#sendAll'); if (sa) sa.onclick = () => sendFlow({ which: 'unsent' });
   const rm = $('#remind'); if (rm) rm.onclick = () => sendFlow({ which: 'remind', reminder: true });
   $$('[data-fix]').forEach(b => b.onclick = () => fixEmail(b.dataset.fix));
 }
+function mailPreview(msg, note) {
+  return `<div class="mailprev" id="mprev"><div class="mh"><b>To:</b> ${esc(msg?.to)}<br><b>Subject:</b> ${esc(msg?.subject)}<br><span>${note}</span></div><iframe title="E-mail preview" sandbox="" style="width:100%;height:520px;border:0;background:#fbf7f1" srcdoc="${esc('<body style="margin:0;padding:14px;background:#fbf7f1">' + (msg?.html || '') + '</body>')}"></iframe></div>`;
+}
+async function loadMail() {
+  try { S.mail = await api('hr.mailInfo'); } catch (e) { toast(e.message, 'alert'); S.mail = null; }
+}
 
-/** Get the recipients from the script, then send each e-mail from HR's Gmail, saving progress as it goes. */
+/** Ask the sending service to send to the given people a few at a time, showing progress. */
 async function sendFlow({ which, emails, reminder = false, title }) {
+  if (!S.mail) await loadMail();
+  if (!S.mail?.smtp.ready) { toast('Set up the e-mail account first.', 'mail'); S.view = 'mailset'; render(); return; }
   let list;
   try { list = await api('hr.sendList', { which, emails }); } catch (e) { return toast(e.message, 'alert'); }
   const rec = list.recipients;
   if (!rec.length) return toast('Nobody to send to.', 'mail');
-  const go = await confirmDlg(title || (reminder ? 'Send reminders?' : 'Send the e-mails?'), `${rec.length} e-mail${rec.length === 1 ? '' : 's'} will go out from ${esc(S.user.email)}. Keep this tab open until it finishes.`, `Send ${rec.length}`);
+  const go = await confirmDlg(title || (reminder ? 'Send reminders?' : 'Send the e-mails?'), `${rec.length} e-mail${rec.length === 1 ? '' : 's'} will go out from <b>${esc(S.mail.smtp.user)}</b>. Keep this tab open until it finishes.`, `Send ${rec.length}`);
   if (!go) return;
-  let tok;
-  try { tok = await gmailAccess(S.user.email); } catch (e) { return toast(e.message, 'alert'); }
   openDlg(`<h3>${ic('send')} Sending…</h3><div class="sendbar"><i id="sbar"></i></div><div class="muted" id="scount" style="font-size:13px"></div><div class="mlog" id="slog"></div><div class="row"><button class="btn b-line" id="sdone" disabled>Close</button></div>`, { lock: true });
-  const ok = [], bad = [], pending = [];
-  const flush = async () => { if (!pending.length) return; const chunk = pending.splice(0); try { await api('hr.markSent', { sent: chunk, reminder }); } catch (e) { toast(e.message, 'alert'); } };
-  for (let i = 0; i < rec.length; i++) {
-    const r = rec[i], msg = inviteMail(list.settings, r, { reminder });
-    let err = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try { await gmailSend(tok, msg); err = null; break; }
-      catch (e) { err = e; if (e.message === 'expired') { try { tok = await gmailAccess(S.user.email); } catch (x) { err = x; break; } } else break; }
+  const names = Object.fromEntries(rec.map(r => [r.email, r.name]));
+  const log = (email, err) => $('#slog').insertAdjacentHTML('afterbegin', `<div>${err ? `<span class="n">${ic('x')}</span>` : `<span class="y">${ic('check')}</span>`}<span>${esc(names[email] || '')} · ${esc(email)}${err ? ` · ${esc(err)}` : ''}</span></div>`);
+  let ok = 0, bad = 0, done = 0, stop = '';
+  for (let i = 0; i < rec.length && !stop; i += 5) {
+    const chunk = rec.slice(i, i + 5).map(r => r.email);
+    try {
+      const r = await sendMail(reminder ? 'remind' : 'invite', chunk);
+      r.sent.forEach(e => { ok++; log(e); }); r.failed.forEach(f => { bad++; log(f.email, f.error); });
+    } catch (e) {
+      (e.partial?.sent || []).forEach(x => { ok++; log(x); });
+      (e.partial?.failed || []).forEach(f => { bad++; log(f.email, f.error); });
+      stop = e.message;
     }
-    if (err) bad.push([r, err.message]); else { ok.push(r.email); pending.push(r.email); }
-    $('#sbar').style.width = Math.round((i + 1) / rec.length * 100) + '%';
-    $('#scount').textContent = `${i + 1} of ${rec.length} · ${ok.length} sent${bad.length ? ` · ${bad.length} failed` : ''}`;
-    $('#slog').insertAdjacentHTML('afterbegin', `<div>${err ? `<span class="n">${ic('x')}</span>` : `<span class="y">${ic('check')}</span>`}<span>${esc(r.name)} · ${esc(r.email)}${err ? ` · ${esc(err.message)}` : ''}</span></div>`);
-    if (pending.length >= 10) await flush();
-    await new Promise(res => setTimeout(res, 150));
+    done = Math.min(rec.length, i + 5);
+    $('#sbar').style.width = Math.round(done / rec.length * 100) + '%';
+    $('#scount').textContent = `${done} of ${rec.length} · ${ok} sent${bad ? ` · ${bad} failed` : ''}`;
   }
-  await flush();
-  for (const [r] of bad) { try { await api('hr.markBounced', { email: r.email }); } catch {} }
-  $('#scount').innerHTML = `<b>Done.</b> ${ok.length} sent${bad.length ? `, ${bad.length} failed (marked as bounced so you can fix them)` : ''}.`;
+  $('#scount').innerHTML = stop
+    ? `<div class="msg m-bad">${ic('alert')} Stopped: ${esc(stop)}</div>${ok} sent before it stopped. Fix the account in E-mail setup, then send again: only the people still waiting get it.`
+    : `<b>Done.</b> ${ok} sent${bad ? `, ${bad} failed (marked as bounced so you can fix them)` : ''}.`;
   const d = $('#sdone'); d.disabled = false; d.onclick = () => closeDlg();
-  if (ok.length && !bad.length) confetti();
+  if (ok && !bad && !stop) confetti();
+  await loadMail();
   await refresh();
+}
+/** Send any queued "your person changed" notices now. HR only learns how many went. */
+async function flushNotices() {
+  try { const r = await sendMail('flush'); return r.notices; }
+  catch { toast('The change notice is queued. It goes out with the next e-mail you send.', 'bell'); return 0; }
+}
+
+/* ---------------------------------------------------------------- e-mail setup */
+const PRESETS = [['google', 'Google Workspace / Gmail', 'smtp.gmail.com', 587, 'starttls'], ['m365', 'Microsoft 365 / Outlook', 'smtp.office365.com', 587, 'starttls'], ['other', 'Other', '', 587, 'starttls']];
+function vMailSet() {
+  const m = S.mail;
+  if (!m) { $('#view').innerHTML = head('E-mail setup', 'Loading…'); loadMail().then(() => S.view === 'mailset' && vMailSet()); return; }
+  const a = m.smtp, s = m.settings;
+  const preset = a.host ? (PRESETS.find(p => p[2] === a.host) || PRESETS[2])[0] : 'google';
+  const state = !a.ready ? `<span class="chip c-none">Not set up</span>`
+    : a.testError ? `<span class="chip c-bad">Last try failed</span>`
+    : a.testedAt ? `<span class="chip c-revealed">${ic('check')}Working · tested ${ago(a.testedAt)}</span>`
+    : `<span class="chip c-sent">Saved · not tested yet</span>`;
+  const fld = (name, label, val, extra = '', type = 'text') => `<label class="field">${label}<input class="inp" name="${name}" type="${type}" value="${esc(val)}" ${extra}></label>`;
+  $('#view').innerHTML = head('E-mail setup', 'The account the e-mails go out from, and what they say.') +
+  `<div class="g21"><div class="stack16">
+    <form class="box" id="acctForm" autocomplete="off"><div class="bh">${ic('key')} 1. Sending account <span style="margin-left:auto">${state}</span></div>
+      ${a.testError ? `<div class="msg m-bad" style="margin-bottom:10px">${ic('alert')} ${esc(a.testError)}</div>` : ''}
+      <div class="seg" role="radiogroup" aria-label="Mail provider" style="margin-bottom:10px">${PRESETS.map(p => `<button type="button" class="${preset === p[0] ? 'on' : ''}" data-preset="${p[0]}" role="radio" aria-checked="${preset === p[0]}">${p[1]}</button>`).join('')}</div>
+      <div class="g2" style="gap:4px 14px">
+        ${fld('user', 'E-mail ID (sends the e-mails)', a.user || S.user.email, 'required autocomplete="off"', 'email')}
+        <label class="field">Password<span class="pw"><input class="inp" name="pass" id="pass" type="password" autocomplete="new-password" placeholder="${a.passSet ? 'Saved. Leave empty to keep it' : '16-letter App Password'}"><button type="button" class="lnk" id="pwShow" aria-label="Show password">${ic('eyeoff')}</button></span></label>
+        ${fld('fromName', 'Sender name people see', a.fromName || s.signOff || 'HR Team', 'maxlength="60"')}
+        ${fld('replyTo', 'Replies go to (optional)', a.replyTo, 'placeholder="same as the e-mail ID"', 'email')}
+      </div>
+      <details class="adv" ${preset === 'other' ? 'open' : ''}><summary>Server details</summary><div class="g2" style="gap:4px 14px;margin-top:6px">
+        ${fld('host', 'SMTP server', a.host || 'smtp.gmail.com', 'required id="host"')}
+        ${fld('port', 'Port', a.port || 587, 'required id="port" inputmode="numeric"')}
+        <label class="field">Security<select class="inp" name="security" id="sec">${[['starttls', 'STARTTLS (port 587)'], ['ssl', 'SSL/TLS (port 465)'], ['none', 'None (not recommended)']].map(([v, l]) => `<option value="${v}" ${(a.security || 'starttls') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div></details>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn b-berry" type="submit">${ic('check')}Save account</button><button class="btn b-line" type="button" id="testMail" ${a.ready ? '' : 'disabled'}>${ic('send')}Send me a test e-mail</button></div>
+      <div class="muted" style="font-size:12px;margin-top:8px">${a.updatedAt ? `Saved by ${esc(a.updatedBy)} ${ago(a.updatedAt)}. ` : ''}The password is kept encrypted by the sheet's script, never in the sheet and never shown again.</div>
+    </form>
+    <div class="box" id="helpBox"><div class="bh">${ic('shield')} Google Workspace or Gmail: use an App Password</div>
+      <ol class="steps-ol"><li>Sign in to the sending account and turn on <b>2-Step Verification</b> (Google Account › Security).</li><li>Open <b>myaccount.google.com/apppasswords</b>, type a name such as "Secret Santa" and click Create.</li><li>Copy the 16-letter code into <b>Password</b> above and save. The normal password will not work.</li><li>If App passwords is missing, the Workspace admin has to allow 2-Step Verification for the account.</li></ol></div>
+    <form class="box" id="wordForm"><div class="bh">${ic('clip')} 2. What the e-mail says</div>
+      ${fld('E-mail subject', 'Subject of the first e-mail', s.subject, 'maxlength="100" required')}
+      ${fld('Reminder subject', 'Subject of the reminder', s.remindSubject, 'maxlength="100" required')}
+      <label class="field">Your message (optional, shown under the opening line)<textarea class="inp" name="E-mail message" rows="4" maxlength="600" placeholder="For example: Gifts are opened together at the staff party. Please keep it small and thoughtful.">${esc(s.message)}</textarea></label>
+      ${fld('E-mail sign-off', 'Signed by', s.signOff, 'maxlength="60" required')}
+      <button class="btn b-berry" type="submit">${ic('check')}Save wording</button>
+      <div class="muted" style="font-size:12px;margin-top:8px">Budget, gift day, place and the gift box date come from <button type="button" class="lnk" id="toSet">Settings</button>.</div>
+    </form>
+    <div class="box"><div class="bh">${ic('mail')} Every e-mail contains</div>
+      <ul class="has">${['A greeting with the person\'s first name', 'The opening line, then your message (first e-mail only)', 'A button with <b>their own private link</b>, which opens only when they sign in with Google as that address', 'A note to sign in with that e-mail address and not to forward the link', `The details from Settings: budget ${esc(s.currency)}${esc(s.budget)}, gift day, place${s.revealFrom ? ', gift box date' : ''}`, `"Keep it a secret!" and your sign-off (${esc(s.signOff)})`].map(t => `<li>${ic('check')}<span>${t}</span></li>`).join('')}</ul>
+      <div class="muted" style="font-size:12px">It never says who buys for whom. Three kinds go out: the first e-mail, a reminder for people who have not opened their page, and "your person has changed" when someone joins or leaves late.</div></div>
+  </div>
+  <div><div class="seg" role="tablist" aria-label="Which e-mail" style="margin-bottom:10px">${[['invite', 'First e-mail'], ['remind', 'Reminder'], ['change', 'Person changed']].map(([k, l]) => `<button type="button" class="${S.prevKind === k ? 'on' : ''}" data-pk="${k}" role="tab" aria-selected="${S.prevKind === k}">${l}</button>`).join('')}</div>
+    <div id="prevHost">${mailPreview(m.samples[S.prevKind], 'Preview with one person from your list. Each person gets their own.')}</div></div></div>`;
+
+  const af = $('#acctForm');
+  $$('[data-preset]').forEach(b => b.onclick = () => {
+    const p = PRESETS.find(x => x[0] === b.dataset.preset);
+    $$('[data-preset]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+    if (p[2]) { $('#host').value = p[2]; $('#port').value = p[3]; $('#sec').value = p[4]; }
+    $('.adv').open = p[0] === 'other';
+    $('#helpBox').style.display = p[0] === 'google' ? '' : 'none';
+  });
+  if (preset !== 'google') $('#helpBox').style.display = 'none';
+  $('#pwShow').onclick = () => { const i = $('#pass'); i.type = i.type === 'password' ? 'text' : 'password'; };
+  $('#sec').onchange = e => { const port = $('#port'); if (e.target.value === 'ssl' && port.value === '587') port.value = 465; if (e.target.value === 'starttls' && port.value === '465') port.value = 587; };
+  af.onsubmit = async e => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(af).entries());
+    const r = await act(() => api('hr.saveMail', v), e.submitter, 'Saving…');
+    if (r) { S.mail.smtp = r.smtp; toast('Account saved. Now send yourself a test e-mail.', 'check'); vMailSet(); }
+  };
+  $('#testMail').onclick = async e => {
+    const b = e.currentTarget; busy(b, true, 'Sending…');
+    try { await sendMail('test'); toast(`Test e-mail sent to ${S.user.email}. Check the inbox.`, 'send'); }
+    catch (x) { toast(x.message, 'alert'); }
+    busy(b, false); await loadMail(); if (S.view === 'mailset') vMailSet();
+  };
+  const wf = $('#wordForm');
+  wf.onsubmit = async e => {
+    e.preventDefault();
+    const values = Object.fromEntries(new FormData(wf).entries());
+    const r = await act(() => api('hr.saveSettings', { values }), e.submitter, 'Saving…');
+    if (r) { toast('Wording saved.', 'check'); await loadMail(); vMailSet(); }
+  };
+  let t = 0;
+  wf.oninput = () => {
+    clearTimeout(t);
+    t = setTimeout(async () => {
+      const values = Object.fromEntries(new FormData(wf).entries());
+      try { const r = await api('hr.mailPreview', { values }); S.draftSamples = r.samples; $('#prevHost').innerHTML = mailPreview(r.samples[S.prevKind], 'Preview of your unsaved wording.'); } catch {}
+    }, 500);
+  };
+  $('#toSet').onclick = () => { S.view = 'set'; render(); };
+  $$('[data-pk]').forEach(b => b.onclick = () => {
+    S.prevKind = b.dataset.pk;
+    $$('[data-pk]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+    $('#prevHost').innerHTML = mailPreview((S.draftSamples || m.samples)[S.prevKind], 'Preview with one person from your list. Each person gets their own.');
+  });
 }
 
 /* ---------------------------------------------------------------- changes after sending */
@@ -324,27 +435,28 @@ async function fixEmail(email) {
   const r = await act(() => api('hr.fixEmail', { from: email, to: v.to.trim() }));
   if (r && sentOut()) await sendFlow({ emails: [r.email], title: 'Resend the e-mail?' });
 }
-async function lateJoiner() {
-  const v = await formDlg('Add a late joiner', 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; the sheet\'s script tells them by e-mail, so you never learn who.', [['name', 'Name', 'text', ''], ['email', 'E-mail they sign in to Google with', 'email', ''], ['dept', 'Department (optional)', 'text', '']], 'Add to the loop');
+async function lateJoiner(email) {
+  const known = typeof email === 'string' ? S.ov.people.find(x => x.email === email) : null;
+  const v = known ? (await confirmDlg(`Add ${known.name} to the draw?`, 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', 'Add to the loop') ? { name: known.name, email: known.email, dept: known.dept } : null)
+    : await formDlg('Add a late joiner', 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', [['name', 'Name', 'text', ''], ['email', 'E-mail they sign in to Google with', 'email', ''], ['dept', 'Department (optional)', 'text', '']], 'Add to the loop');
   if (!v) return;
   const r = await act(() => api('hr.addLate', v));
-  if (r) { toast(`${r.name} is in. One Santa was told about the change.`, 'userplus'); await sendFlow({ emails: [r.email], title: `Send ${r.name.split(' ')[0]} their e-mail?` }); }
+  if (r) { await flushNotices(); toast(`${r.name} is in. One Santa was told about the change.`, 'userplus'); await sendFlow({ emails: [r.email], title: `Send ${r.name.split(' ')[0]} their e-mail?` }); }
 }
 async function leave(email) {
   const p = S.ov.people.find(x => x.email === email);
-  if (!await confirmDlg(`${p.name} leaves?`, 'The loop closes over the gap: their Santa gets a new person and is told by e-mail from the script. Nobody else changes. This cannot be undone.', 'They leave')) return;
+  if (!await confirmDlg(`${p.name} leaves?`, 'The loop closes over the gap: their Santa gets a new person and is told by e-mail (you do not see who). Nobody else changes. This cannot be undone.', 'They leave')) return;
   const r = await act(() => api('hr.leave', { email }));
-  if (r) toast(`${p.name} left the draw. Their Santa was told.`, 'x');
+  if (r) { if (r.santaNotified) await flushNotices(); toast(`${p.name} left the draw. Their Santa was told.`, 'x'); }
 }
 
 /* ---------------------------------------------------------------- settings */
 function vSet() {
   const s = S.ov.settings;
   const f = (k, l, type, v, extra = '') => `<label class="field" for="f_${k}">${l}<input class="inp" id="f_${k}" name="${k}" type="${type}" value="${esc(v)}" ${extra}></label>`;
-  $('#view').innerHTML = head('Settings', 'What everyone sees on their page and in the e-mail.') +
+  $('#view').innerHTML = head('Settings', 'What everyone sees on their page and in the e-mail. The e-mail wording is under E-mail setup.') +
   `<form class="card" id="setForm" style="max-width:720px"><div class="g2" style="gap:4px 16px">
     ${f('Event name', 'Event name', 'text', s.event, 'maxlength="60" required')}
-    ${f('E-mail subject', 'E-mail subject', 'text', s.subject, 'maxlength="100" required')}
     ${f('Budget', 'Budget', 'number', s.budget, 'min="0" step="1" required')}
     ${f('Currency', 'Currency symbol', 'text', s.currency, 'maxlength="4"')}
     ${f('Gift day', 'Gift day', 'date', s.giftDay, 'required')}
@@ -360,7 +472,7 @@ function vSet() {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(e.target).entries());
     const r = await act(() => api('hr.saveSettings', { values }), e.submitter);
-    if (r) toast('Settings saved.', 'check');
+    if (r) { toast('Settings saved.', 'check'); S.mail = null; }
   };
 }
 
@@ -393,5 +505,5 @@ function formDlg(title, text, fields, yes) {
   });
 }
 
-if (DEV) console.info('Secret Santa: local test mode. Sign-in and Gmail are stand-ins; the guard script is real.');
+if (DEV) console.info('Secret Santa: local test mode. Sign-in and the mail server are stand-ins; the guard script and sending logic are real.');
 start();

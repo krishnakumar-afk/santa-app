@@ -1,4 +1,4 @@
-// Shared helpers: talking to the guard script, Google sign-in, Gmail sending, small UI bits.
+// Shared helpers: talking to the guard script, Google sign-in, sending e-mail, small UI bits.
 import { SPRITE } from './icons.js';
 
 const CFG = window.SANTA_CONFIG || {};
@@ -142,44 +142,20 @@ export async function api(action, data = {}) {
   return j;
 }
 
-/* ---------------------------------------------------------------- Gmail (HR's own account) */
-let gmailTok = null, gmailExp = 0;
-/** Ask HR (once per hour) to allow "send e-mail on your behalf". The token stays in this tab only. */
-export async function gmailAccess(hint) {
-  if (DEV) return 'dev';
-  if (gmailTok && gmailExp > Date.now() + 60e3) return gmailTok;
-  await gisReady();
-  return new Promise((res, rej) => {
-    const c = google.accounts.oauth2.initTokenClient({
-      client_id: CFG.googleClientId, scope: 'https://www.googleapis.com/auth/gmail.send', hint,
-      callback: r => { if (r.error || !r.access_token) return rej(new Error('Sending was not allowed.')); gmailTok = r.access_token; gmailExp = Date.now() + (Number(r.expires_in) || 3600) * 1000; res(gmailTok); },
-      error_callback: () => rej(new Error('The Google window was closed before sending was allowed.'))
-    });
-    c.requestAccessToken({ prompt: '' });
-  });
-}
-const b64 = s => btoa(unescape(encodeURIComponent(s)));
-const wrap76 = s => s.replace(/.{1,76}/g, '$&\r\n').trim();
-function mime({ to, subject, text, html }) {
-  const b = 'santa_' + Math.random().toString(36).slice(2);
-  return [
-    `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${b}"`, '',
-    `--${b}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64(text)),
-    `--${b}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64(html)),
-    `--${b}--`, ''
-  ].join('\r\n');
-}
-/** Send one e-mail from HR's Gmail. Throws with a readable message on failure. */
-export async function gmailSend(token, msg) {
-  if (DEV) {
-    const r = await fetch('/dev/gmail', { method: 'POST', body: JSON.stringify(msg) });
-    if (!r.ok) throw new Error((await r.json()).error?.message || 'Not sent');
-    return;
-  }
-  const raw = b64(mime(msg)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw })
-  });
-  if (r.status === 401) { gmailTok = null; throw new Error('expired'); }
-  if (!r.ok) { let m = 'Not sent'; try { m = (await r.json()).error.message; } catch {} throw new Error(m); }
+/* ---------------------------------------------------------------- sending e-mail (HR's SMTP account) */
+/**
+ * Ask the sending service (/api/send on the same site) to send. kind: invite | remind | test | flush.
+ * At most 10 e-mail addresses per call. The SMTP password never comes to the browser.
+ * Returns {sent: [emails], failed: [{email, error}], notices}. Throws ApiError for account problems.
+ */
+export async function sendMail(kind, emails = []) {
+  const u = currentUser();
+  if (!u) throw new ApiError('signin', 'Sign in with Google first.');
+  let r;
+  try { r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: u.token, kind, emails }) }); }
+  catch { throw new ApiError('network', 'Cannot reach the sending service. Check the connection and try again.'); }
+  let j;
+  try { j = await r.json(); } catch { throw new ApiError('server', 'The sending service is not available on this site yet.'); }
+  if (!j.ok) { if (j.code === 'signin') signOut(); throw Object.assign(new ApiError(j.code || 'server', j.message || 'Sending failed.'), { partial: j }); }
+  return j;
 }

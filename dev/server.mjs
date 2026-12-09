@@ -1,10 +1,11 @@
 // Local dev server: serves web/ like Vercel does and runs the real guard script (apps-script/Code.gs)
-// against an in-memory sheet. Sign-in and Gmail are stand-ins.  Run: npm run dev   (http://127.0.0.1:5173)
+// against an in-memory sheet. Sign-in and the mail server are stand-ins.  Run: npm run dev   (http://127.0.0.1:5173)
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGas } from './gas.mjs';
+import { runSend } from '../api/_relay.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(DIR, '..');
@@ -61,12 +62,23 @@ http.createServer(async (req, res) => {
       const emps = gas.tab('Employees').filter(r => r[3] !== 'Left').map(r => ({ email: r[1], name: r[0] }));
       return send(res, 200, [{ email: HR, name: 'HR Team', role: 'HR' }, { email: DEV, name: 'Developer', role: 'Developer' }, ...emps, { email: 'someone@elsewhere.test', name: 'Someone else', role: 'Not on the list' }]);
     }
-    if (req.method === 'POST' && p === '/dev/gmail') {
-      const m = JSON.parse(await readBody(req));
-      if (m.to === 'bounce@demo.test') return send(res, 400, { error: { message: 'Address not found' } });
-      outbox.unshift({ via: 'hr-gmail', from: HR, at: new Date().toISOString(), to: m.to, subject: m.subject, body: m.text, html: m.html });
+    if (req.method === 'POST' && p === '/api/send') {
+      // the real sending logic (api/_relay.js) with a stand-in mail server:
+      // password "wrong" is refused like a bad login, bounce@demo.test is refused like an unknown address
+      const out = await runSend(JSON.parse((await readBody(req)) || '{}'), {
+        guard: async (action, token, data) => gas.doPost({ action, token, relayKey: gas.props.get('RELAY_KEY'), data }),
+        transport: smtp => ({
+          async sendMail(m) {
+            if (smtp.pass === 'wrong') throw Object.assign(new Error('Invalid login'), { code: 'EAUTH' });
+            if (m.to === 'bounce@demo.test') throw Object.assign(new Error('550 5.1.1 No such user'), { code: 'EENVELOPE', response: '550 5.1.1 No such user' });
+            outbox.unshift({ via: 'smtp', from: `${m.from.name} <${m.from.address}>`, at: new Date().toISOString(), to: m.to, subject: m.subject, body: m.text, html: m.html });
+          },
+          close() {}
+        })
+      });
+      for (const m of gas.outbox.splice(0)) outbox.unshift(m);
       save();
-      return send(res, 200, { id: 'dev-' + Date.now() });
+      return send(res, 200, out);
     }
     if (p === '/dev/outbox') return send(res, 200, outbox);
     if (p === '/dev/sheet') return send(res, 200, gas.dump().sheets);

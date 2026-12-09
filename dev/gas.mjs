@@ -48,7 +48,8 @@ export function createGas({ developer = 'dev@demo.test', clientId = 'test-client
   };
   const ss = {
     getSheetByName: n => (sheets.has(n) ? makeSheet(n) : null),
-    insertSheet: n => { sheets.set(n, []); return makeSheet(n); }
+    insertSheet: n => { sheets.set(n, []); return makeSheet(n); },
+    getSheets: () => [...sheets.keys()].map(makeSheet)
   };
 
   const Utilities = {
@@ -106,6 +107,8 @@ export function createGas({ developer = 'dev@demo.test', clientId = 'test-client
     doPost,
     call: (action, email, data) => doPost({ action, token: email ? devToken(email) : '', data }),
     tab: name => sheets.get(name).slice(1).map(r => r.slice()),
+    setRaw: (name, rows) => { sheets.set(name, rows.map(r => r.map(String))); },
+    relay: (action, email, data, relayKey = props.get('RELAY_KEY')) => doPost({ action, token: email ? devToken(email) : '', relayKey, data }),
     setTab: (name, rows) => { sheets.set(name, [sheets.get(name)[0], ...rows.map(r => r.map(String))]); },
     setSetting: (k, v) => ctx.setSetting_(k, v),
     fetchCount: () => fetchCount,

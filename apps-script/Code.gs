@@ -29,6 +29,9 @@ var SETTINGS_DEFAULT = [
   ['Gift day', '2026-12-24'],
   ['Where', 'Staff room, 4 pm'],
   ['E-mail subject', 'Your Secret Santa is waiting'],
+  ['Reminder subject', 'Reminder: your Secret Santa is waiting'],
+  ['E-mail message', ''],
+  ['E-mail sign-off', 'HR Team'],
   ['HR accounts', ''],
   ['App URL', ''],
   ['Reveal from', ''],
@@ -37,7 +40,8 @@ var SETTINGS_DEFAULT = [
   ['Draw at', ''],
   ['Sent at', '']
 ];
-var HR_EDITABLE = ['Event name', 'Budget', 'Currency', 'Gift day', 'Where', 'E-mail subject', 'App URL', 'Reveal from', 'Show Santa on gift day', 'Chat'];
+var HR_EDITABLE = ['Event name', 'Budget', 'Currency', 'Gift day', 'Where', 'E-mail subject', 'Reminder subject', 'E-mail message', 'E-mail sign-off', 'App URL', 'Reveal from', 'Show Santa on gift day', 'Chat'];
+var LONG_SETTINGS = { 'E-mail message': 600 };
 var STAGES = ['Thinking', 'Bought', 'Wrapped', 'Ready'];
 var LIKES = ['Books', 'Coffee', 'Tea', 'Plants', 'Candles', 'Stationery', 'Cricket', 'Board games', 'Music', 'Desk gadgets', 'Chocolate', 'Fitness', 'Art'];
 var AVOID = ['Sweets', 'Strong scents', 'Caffeine', 'Plastic', 'More mugs'];
@@ -59,7 +63,45 @@ function setup() {
   if (!props.getProperty('SECRET_KEY')) props.setProperty('SECRET_KEY', Utilities.base64Encode(randomBytes_(32)));
   if (!props.getProperty('DEVELOPER')) props.setProperty('DEVELOPER', String(Session.getEffectiveUser().getEmail() || '').toLowerCase());
   if (!props.getProperty('CLIENT_ID')) props.setProperty('CLIENT_ID', 'PASTE-YOUR-GOOGLE-CLIENT-ID.apps.googleusercontent.com');
-  return 'Setup done. Now set CLIENT_ID in Project Settings > Script properties, fill "HR accounts" in Settings, then deploy as a web app.';
+  if (!props.getProperty('RELAY_KEY')) props.setProperty('RELAY_KEY', hexOf_(randomBytes_(24)));
+  var imported = importEmployees();
+  var msg = 'Setup done. ' + imported + '\n' +
+    'Next: 1) Project Settings > Script properties: set CLIENT_ID. Copy RELAY_KEY into Vercel as RELAY_KEY.\n' +
+    '2) Settings tab: fill "HR accounts". 3) Deploy > New deployment > Web app (Execute as: Me, Access: Anyone).';
+  console.log(msg);
+  return msg;
+}
+
+/**
+ * Copy people from the company's own list (any other tab with a Name and an E-mail column, e.g. "Sheet1")
+ * into Employees. Only new e-mails are added, so it is safe to run again when people join.
+ * They come in NOT picked: HR picks the roster on the dashboard. Rows whose Status says they left are skipped.
+ */
+function importEmployees() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), added = 0, from = [];
+  var have = {}; employees_().forEach(function (e) { have[e.email] = 1; });
+  var list = employees_();
+  (ss.getSheets ? ss.getSheets() : []).forEach(function (sh) {
+    if (TABS[sh.getName()]) return;
+    var v = sh.getDataRange().getValues();
+    if (v.length < 2) return;
+    var h = v[0].map(lc_);
+    var col = function (re) { for (var i = 0; i < h.length; i++) if (re.test(h[i])) return i; return -1; };
+    var cE = col(/^(e-?mail|email id|e-?mail address|official e-?mail)/), cN = col(/name/), cD = col(/^dep/), cS = col(/^status$/);
+    if (cE < 0 || cN < 0) return;
+    var n = 0;
+    v.slice(1).forEach(function (r) {
+      var email = lc_(r[cE]), name = String(r[cN] || '').trim();
+      if (!email || have[email]) return;
+      if (cS >= 0 && r[cS] && !/^(active|working|yes)$/i.test(String(r[cS]).trim())) return;
+      have[email] = 1; n++;
+      list.push({ name: name, email: email, dept: cD >= 0 ? String(r[cD] || '').trim().replace(/\s*-\s*/g, '-') : '', active: 'No' });
+    });
+    if (n) from.push(n + ' from "' + sh.getName() + '"');
+    added += n;
+  });
+  if (added) writeEmployees_(list);
+  return added ? 'Added ' + added + ' people to Employees (' + from.join(', ') + '). HR picks the roster on the dashboard.' : 'No new people to add to Employees.';
 }
 
 /* ---------------------------------------------------------------- web entry */
@@ -76,7 +118,11 @@ function doPost(e) {
     var fn = ACTIONS[body.action];
     if (!fn) throw err_('bad_request', 'Unknown action.');
     var who = roleOf_(email);
-    if (body.action.indexOf('hr.') === 0 && !who.hr) throw err_('forbidden', 'This account is not an HR account.');
+    if ((body.action.indexOf('hr.') === 0 || body.action.indexOf('relay.') === 0) && !who.hr) throw err_('forbidden', 'This account is not an HR account.');
+    if (body.action.indexOf('relay.') === 0) {
+      var rk = prop_('RELAY_KEY');
+      if (!rk || !sameStr_(String(body.relayKey || ''), rk)) throw err_('forbidden', 'Only the sending service may do this.');
+    }
     var out = fn(email, body.data || {}, who);
     return json_(Object.assign({ ok: true }, out || {}));
   } catch (x) {
@@ -103,6 +149,13 @@ var ACTIONS = {
   'hr.fixEmail': hrFixEmail_,
   'hr.addLate': hrAddLate_,
   'hr.leave': hrLeave_,
+  'hr.mailInfo': hrMailInfo_,
+  'hr.mailPreview': hrMailPreview_,
+  'hr.saveMail': hrSaveMail_,
+
+  /* ---- the Vercel sending service only (needs RELAY_KEY as well as an HR sign-in) ---- */
+  'relay.job': relayJob_,
+  'relay.done': relayDone_,
 
   /* ---- employee ---- */
   'me.page': mePage_,
@@ -118,6 +171,7 @@ var ACTIONS = {
 /* ------------------------------------------------------------------ helpers */
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function err_(code, message) { var e = new Error(message); e.code = code; return e; }
+function sameStr_(a, b) { if (a.length !== b.length) return false; var d = 0; for (var i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
 function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
 function now_() { return new Date().toISOString(); }
 function lc_(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
@@ -164,6 +218,7 @@ function publicSettings_(s) {
   return {
     event: s['Event name'] || 'Secret Santa', budget: s['Budget'] || '', currency: s['Currency'] || '₹',
     giftDay: s['Gift day'] || '', where: s['Where'] || '', subject: s['E-mail subject'] || '',
+    remindSubject: s['Reminder subject'] || '', message: s['E-mail message'] || '', signOff: s['E-mail sign-off'] || 'HR Team',
     appUrl: s['App URL'] || '', revealFrom: s['Reveal from'] || '',
     showSanta: lc_(s['Show Santa on gift day']) !== 'no', chat: lc_(s['Chat']) !== 'off'
   };
@@ -386,7 +441,7 @@ function hrSaveSettings_(email, d) {
     if (v['App URL'] && !/^https:\/\/[^\s]+$/.test(String(v['App URL'])) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(String(v['App URL']))) throw err_('invalid', 'App URL must start with https://');
     HR_EDITABLE.forEach(function (k) {
       if (v[k] == null) return;
-      var val = String(v[k]).slice(0, 200), hit = false;
+      var val = String(v[k]).slice(0, LONG_SETTINGS[k] || 200), hit = false;
       rows.forEach(function (r) { if (r[0] === k) { r[1] = val; hit = true; } });
       if (!hit) rows.push([k, val]);
     });
@@ -514,6 +569,10 @@ function hrAddLate_(email, d) {
     if (!isSent_()) throw err_('invalid', 'The e-mails are not out yet. Add them to the list and run the draw again.');
     var p = { name: String(d.name || '').trim(), email: lc_(d.email), dept: String(d.dept || '').trim(), active: 'Yes' };
     var emps = employees_();
+    // someone already on the list but not picked (or who left earlier) joins late: reuse their row
+    var had = emps.filter(function (e) { return e.email === p.email; })[0];
+    if (had && (had.active === 'Yes' || statusOf_(statusRows_(), p.email))) throw err_('invalid', 'Already in the draw.');
+    if (had) { p.name = p.name || had.name; p.dept = p.dept || had.dept; emps = emps.filter(function (e) { return e !== had; }); }
     var issues = checkRows_(emps.concat([p])).pop();
     if (issues.length) throw err_('invalid', issues.join(', '));
     var dr = drawRows_(), k = randInt_(dr.length), row = dr[k];
@@ -564,13 +623,165 @@ function resetGift_(giverEmail) {
 }
 /** The change notice goes from the script (the sheet owner's account), never through HR, so HR never learns whose person changed. */
 function notifyChange_(santaEmail, code) {
+  if (smtp_()) { // queued encrypted; the sending service picks it up. HR's screen only ever sees a count.
+    var box = outbox_();
+    box.push({ id: Utilities.getUuid(), to: enc_(santaEmail), code: code, at: now_() });
+    PropertiesService.getScriptProperties().setProperty('OUTBOX', JSON.stringify(box));
+    return;
+  }
+  var s = publicSettings_(settings_()), m = renderMail_('change', s, { email: santaEmail, name: '', code: code });
+  MailApp.sendEmail({ to: santaEmail, subject: m.subject, body: m.text, htmlBody: m.html, name: s.event });
+}
+function outbox_() { try { return JSON.parse(prop_('OUTBOX') || '[]'); } catch (x) { return []; } }
+
+/* ------------------------------------------------------------- e-mail: account and wording */
+/** The SMTP account HR set up. Stored in Script Properties (never in the sheet), the password encrypted. */
+function smtp_() { try { var o = JSON.parse(prop_('SMTP') || 'null'); return o && o.host && o.user && o.pass ? o : null; } catch (x) { return null; } }
+function smtpPublic_() {
+  var o = null; try { o = JSON.parse(prop_('SMTP') || 'null'); } catch (x) {}
+  o = o || {};
+  return { host: o.host || '', port: o.port || '', security: o.security || 'starttls', user: o.user || '', fromName: o.fromName || '', replyTo: o.replyTo || '',
+    passSet: !!o.pass, updatedAt: o.updatedAt || '', updatedBy: o.updatedBy || '', testedAt: o.testedAt || '', testError: o.testError || '', ready: !!(o.host && o.user && o.pass) };
+}
+function hrSaveMail_(email, d) {
+  return withLock_(function () {
+    var old = {}; try { old = JSON.parse(prop_('SMTP') || '{}') || {}; } catch (x) {}
+    var host = lc_(d.host), port = Number(d.port), sec = String(d.security || 'starttls'), user = lc_(d.user);
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) throw err_('invalid', 'Server must look like smtp.gmail.com');
+    if (!(port > 0 && port < 65536 && port === Math.floor(port))) throw err_('invalid', 'Port must be a number such as 587.');
+    if (['starttls', 'ssl', 'none'].indexOf(sec) < 0) throw err_('invalid', 'Choose the security type.');
+    if (!EMAIL_RE.test(user)) throw err_('invalid', 'The e-mail ID is not valid.');
+    var reply = lc_(d.replyTo);
+    if (reply && !EMAIL_RE.test(reply)) throw err_('invalid', 'The reply-to address is not valid.');
+    var pass = d.pass ? enc_(String(d.pass).replace(/\s+/g, host === 'smtp.gmail.com' ? '' : ' ').trim()) : (old.user === user && old.host === host ? old.pass : '');
+    if (!pass) throw err_('invalid', 'Enter the password for this e-mail ID.');
+    var o = { host: host, port: port, security: sec, user: user, pass: pass, fromName: String(d.fromName || '').trim().slice(0, 60), replyTo: reply,
+      updatedAt: now_(), updatedBy: email, testedAt: '', testError: '' };
+    PropertiesService.getScriptProperties().setProperty('SMTP', JSON.stringify(o));
+    return { smtp: smtpPublic_() };
+  });
+}
+function samplePerson_() {
+  var p = inDraw_()[0] || employees_()[0] || { name: 'Your colleague', email: 'name@company.com' };
+  return { name: p.name, email: p.email, code: 'sample-link' };
+}
+function samples_(s) {
+  var p = samplePerson_();
+  return { invite: renderMail_('invite', s, p), remind: renderMail_('remind', s, p), change: renderMail_('change', s, p) };
+}
+function hrMailInfo_() {
   var s = publicSettings_(settings_());
-  var link = (s.appUrl || '').replace(/\/$/, '') + '/s/' + code;
-  MailApp.sendEmail({
-    to: santaEmail,
-    subject: s.event + ': your person has changed',
-    body: 'Someone joined or left ' + s.event + ', so the person you are Secret Santa for has changed.\n\nOpen your page to see who it is now:\n' + link + '\n\nYou will be asked to sign in with Google. Please keep it a secret!',
-    name: s.event
+  return { smtp: smtpPublic_(), settings: s, samples: samples_(s), queued: outbox_().length };
+}
+/** Preview the e-mails with wording HR is still typing (nothing is saved). */
+function hrMailPreview_(email, d) {
+  var raw = settings_(), v = d.values || {};
+  ['E-mail subject', 'Reminder subject', 'E-mail message', 'E-mail sign-off', 'Event name'].forEach(function (k) { if (v[k] != null) raw[k] = String(v[k]).slice(0, LONG_SETTINGS[k] || 200); });
+  return { samples: samples_(publicSettings_(raw)) };
+}
+
+function escH_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function niceDate_(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return String(iso || '');
+  return Number(m[3]) + ' ' + ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Number(m[2]) - 1] + ' ' + m[1];
+}
+/**
+ * The three e-mails. kind: invite (first e-mail), remind (not revealed yet), change (their person changed).
+ * Each holds: greeting, HR's own message, the personal link button, the sign-in note, the event facts, the sign-off.
+ * It never holds who buys for whom.
+ */
+function renderMail_(kind, s, person) {
+  var link = String(s.appUrl || '').replace(/\/$/, '') + '/s/' + person.code;
+  var first = String(person.name || '').trim().split(/\s+/)[0] || 'there';
+  first = first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+  var ev = s.event || 'Secret Santa';
+  var subject = kind === 'remind' ? (s.remindSubject || 'Reminder: your Secret Santa is waiting')
+    : kind === 'change' ? ev + ': your person has changed' : (s.subject || 'Your Secret Santa is waiting');
+  var title = kind === 'remind' ? 'Your person is still waiting' : kind === 'change' ? 'Your person has changed' : 'Your Secret Santa is waiting';
+  var lead = kind === 'remind' ? 'You have not opened your Secret Santa page yet. Your person is waiting!'
+    : kind === 'change' ? 'Someone joined or left ' + ev + ', so the person you are Secret Santa for has changed. Your link stays the same.'
+    : 'You are part of ' + ev + '! Someone has been picked for you to surprise with a small gift.';
+  var note = kind === 'invite' ? String(s.message || '').trim() : '';
+  var facts = [
+    s.budget ? 'Budget: ' + (s.currency || '') + s.budget : '',
+    s.giftDay ? 'Gift day: ' + niceDate_(s.giftDay) : '',
+    s.where ? 'Where: ' + s.where : '',
+    s.revealFrom ? 'Your gift box opens on ' + niceDate_(s.revealFrom) : ''
+  ].filter(String);
+  var sign = s.signOff || 'HR Team';
+  var text = 'Hi ' + first + ',\n\n' + lead + '\n\n' + (note ? note + '\n\n' : '') +
+    'Open your personal page to find out who:\n' + link + '\n\n' +
+    'You will be asked to sign in with Google using this e-mail address (' + person.email + '). The link only works for you, so please do not forward it.\n\n' +
+    (facts.length ? facts.join('\n') + '\n\n' : '') + 'Keep it a secret!\n' + sign;
+  var html = '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;color:#1d2731">' +
+    '<div style="background:#0e2233;color:#fff;text-align:center;padding:22px 14px;border-radius:14px 14px 0 0;border-bottom:4px solid #d23a5a">' +
+    '<div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#f4b740;font-weight:700">' + escH_(ev) + '</div>' +
+    '<div style="font-family:Georgia,serif;font-size:24px;font-weight:700;margin-top:6px">' + title + '</div></div>' +
+    '<div style="background:#fff;padding:20px 22px;border:1px solid #ece4d8;border-top:0;border-radius:0 0 14px 14px">' +
+    '<p style="margin:0 0 12px">Hi ' + escH_(first) + ',</p><p style="margin:0 0 16px">' + escH_(lead) + '</p>' +
+    (note ? '<p style="margin:0 0 16px;white-space:pre-line">' + escH_(note) + '</p>' : '') +
+    '<p style="text-align:center;margin:20px 0"><a href="' + escH_(link) + '" style="background:#d23a5a;color:#fff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:11px;display:inline-block">Open my Secret Santa page</a></p>' +
+    '<p style="font-size:13px;color:#667482;margin:0 0 14px">You will be asked to sign in with Google as <b>' + escH_(person.email) + '</b>. The link only works for you, so please do not forward it.</p>' +
+    (facts.length ? '<div style="background:#fbf7f1;border-radius:10px;padding:10px 14px;font-size:13px">' + facts.map(escH_).join('<br>') + '</div>' : '') +
+    '<p style="margin:16px 0 0;white-space:pre-line">Keep it a secret!\n' + escH_(sign) + '</p></div></div>';
+  return { to: person.email, subject: subject, text: text, html: html };
+}
+
+/* ------------------------------------------------- e-mail: the Vercel sending service */
+/**
+ * What the sending service should send now. kind: invite | remind | test | flush.
+ * Always includes the queued change notices, so they leave through the same account without HR seeing who gets them.
+ */
+function relayJob_(email, d) {
+  var smtp = smtp_();
+  if (!smtp) throw err_('setup', 'Set up the e-mail account first (E-mail setup).');
+  var s = publicSettings_(settings_()), kind = d.kind || 'invite', out = [];
+  if (!s.appUrl) throw err_('setup', 'Set the App address in Settings first.');
+  if (kind === 'test') {
+    out.push(Object.assign(renderMail_('invite', s, { name: 'Test', email: email, code: 'test-only' }), { key: email, subject: '[Test] ' + (s.subject || 'Your Secret Santa is waiting') }));
+  } else if (kind === 'invite' || kind === 'remind') {
+    var names = {}; employees_().forEach(function (e) { names[e.email] = e.name; });
+    var want = {}; (d.emails || []).forEach(function (e) { want[lc_(e)] = 1; });
+    statusRows_().forEach(function (r) {
+      var em = lc_(r[0]);
+      if (!want[em]) return;
+      if (kind === 'remind' && (!r[2] || r[6] || r[4])) return; // only sent, not bounced, not revealed
+      out.push(Object.assign(renderMail_(kind, s, { name: names[em] || '', email: em, code: r[1] }), { key: em }));
+    });
+  } else if (kind !== 'flush') throw err_('invalid', 'Unknown kind.');
+  var notices = outbox_().map(function (n) {
+    var to = ''; try { to = dec_(n.to); } catch (x) { return null; }
+    return Object.assign(renderMail_('change', s, { name: '', email: to, code: n.code }), { key: 'notice:' + n.id });
+  }).filter(Boolean);
+  var pass = dec_(smtp.pass);
+  return {
+    smtp: { host: smtp.host, port: smtp.port, security: smtp.security, user: smtp.user, pass: pass, fromName: smtp.fromName || s.event, replyTo: smtp.replyTo || '' },
+    messages: out, notices: notices
+  };
+}
+/** The sending service reports back: who got it, whose address failed, which notices went, and the test result. */
+function relayDone_(email, d) {
+  return withLock_(function () {
+    var kind = d.kind, sent = (d.sent || []).map(lc_), failed = (d.failed || []).map(function (f) { return lc_(f.email); });
+    if ((kind === 'invite' || kind === 'remind') && (sent.length || failed.length)) {
+      var st = statusRows_(), t = now_();
+      st.forEach(function (r) {
+        var em = lc_(r[0]);
+        if (sent.indexOf(em) >= 0) { if (kind === 'remind') r[5] = String(Number(r[5] || 0) + 1); else { r[2] = t; r[6] = ''; } }
+        else if (failed.indexOf(em) >= 0) r[6] = t;
+      });
+      writeTab_('Status', st);
+      if (kind === 'invite' && sent.length && !settings_()['Sent at']) setSetting_('Sent at', t);
+    }
+    var gone = {}; (d.notices || []).forEach(function (k) { gone[String(k).replace(/^notice:/, '')] = 1; });
+    if (Object.keys(gone).length) PropertiesService.getScriptProperties().setProperty('OUTBOX', JSON.stringify(outbox_().filter(function (n) { return !gone[n.id]; })));
+    if (kind === 'test' || d.accountError) {
+      var o = JSON.parse(prop_('SMTP') || '{}');
+      o.testedAt = d.accountError ? '' : now_(); o.testError = String(d.accountError || '').slice(0, 200);
+      PropertiesService.getScriptProperties().setProperty('SMTP', JSON.stringify(o));
+    }
+    return { marked: sent.length, failed: failed.length };
   });
 }
 

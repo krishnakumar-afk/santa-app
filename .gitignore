@@ -3,3 +3,4 @@ dev/.data*.json
 .vercel/
 .env*
 client_secret*.json
+data/
