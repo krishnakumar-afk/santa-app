@@ -1,0 +1,731 @@
+/**
+ * Secret Santa - the guard script.
+ *
+ * Paste this file into the Google Sheet's script editor (Extensions > Apps Script),
+ * run setup() once, then Deploy > New deployment > Web app:
+ *   Execute as: Me      Who has access: Anyone
+ * The Vercel pages call the web app's /exec address with fetch().
+ *
+ * This script is the ONLY thing that reads or writes the sheet. Every request
+ * carries a Google sign-in token; the script checks it with Google and hands each
+ * person only their own data. Pairs (Draw) and chat (Messages) are stored encrypted
+ * with a key kept in Script Properties, never in the sheet.
+ */
+
+/* ------------------------------------------------------------------ tabs */
+var TABS = {
+  Employees: ['Name', 'Email', 'Department', 'Active'],
+  Settings: ['Setting', 'Value'],
+  Status: ['Email', 'Link code', 'Sent', 'Opened', 'Revealed', 'Reminders', 'Bounced', 'Wrong-account opens', 'Guesses'],
+  Wishes: ['Email', 'Likes', 'Avoid', 'Note', 'Updated'],
+  Gifts: ['Giver (hashed)', 'Stage', 'Ideas saved', 'Updated'],
+  Messages: ['Id', 'Thread (hashed)', 'From', 'Text (encrypted)', 'Sent at', 'Reported'],
+  Draw: ['Link code', 'Giver (hashed)', 'Giftee (hashed)', 'Giver (encrypted)', 'Giftee (encrypted)']
+};
+var SETTINGS_DEFAULT = [
+  ['Event name', 'Secret Santa 2026'],
+  ['Budget', '500'],
+  ['Currency', '₹'],
+  ['Gift day', '2026-12-24'],
+  ['Where', 'Staff room, 4 pm'],
+  ['E-mail subject', 'Your Secret Santa is waiting'],
+  ['HR accounts', ''],
+  ['App URL', ''],
+  ['Reveal from', ''],
+  ['Show Santa on gift day', 'Yes'],
+  ['Chat', 'On'],
+  ['Draw at', ''],
+  ['Sent at', '']
+];
+var HR_EDITABLE = ['Event name', 'Budget', 'Currency', 'Gift day', 'Where', 'E-mail subject', 'App URL', 'Reveal from', 'Show Santa on gift day', 'Chat'];
+var STAGES = ['Thinking', 'Bought', 'Wrapped', 'Ready'];
+var LIKES = ['Books', 'Coffee', 'Tea', 'Plants', 'Candles', 'Stationery', 'Cricket', 'Board games', 'Music', 'Desk gadgets', 'Chocolate', 'Fitness', 'Art'];
+var AVOID = ['Sweets', 'Strong scents', 'Caffeine', 'Plastic', 'More mugs'];
+var MAX_MSG = 300, MAX_NOTE = 160, MAX_GUESSES = 3;
+
+/* ------------------------------------------------------------- one-time setup */
+/** Run once from the script editor. Creates the 7 tabs, Settings and the secret key. */
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  Object.keys(TABS).forEach(function (name) {
+    var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+    sh.getRange(1, 1, 1, TABS[name].length).setValues([TABS[name]]);
+    sh.setFrozenRows(1);
+    if (sh.getRange('A:Z').setNumberFormat) sh.getRange('A:Z').setNumberFormat('@'); // keep everything as plain text
+  });
+  var have = readTab_('Settings').map(function (r) { return r[0]; });
+  SETTINGS_DEFAULT.forEach(function (kv) { if (have.indexOf(kv[0]) < 0) ss.getSheetByName('Settings').appendRow(kv); });
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('SECRET_KEY')) props.setProperty('SECRET_KEY', Utilities.base64Encode(randomBytes_(32)));
+  if (!props.getProperty('DEVELOPER')) props.setProperty('DEVELOPER', String(Session.getEffectiveUser().getEmail() || '').toLowerCase());
+  if (!props.getProperty('CLIENT_ID')) props.setProperty('CLIENT_ID', 'PASTE-YOUR-GOOGLE-CLIENT-ID.apps.googleusercontent.com');
+  return 'Setup done. Now set CLIENT_ID in Project Settings > Script properties, fill "HR accounts" in Settings, then deploy as a web app.';
+}
+
+/* ---------------------------------------------------------------- web entry */
+function doGet() {
+  return json_({ ok: true, app: 'secret-santa', version: 1 });
+}
+
+function doPost(e) {
+  var body;
+  try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); }
+  catch (x) { return json_({ ok: false, code: 'bad_request', message: 'Bad request.' }); }
+  try {
+    var email = auth_(body.token);
+    var fn = ACTIONS[body.action];
+    if (!fn) throw err_('bad_request', 'Unknown action.');
+    var who = roleOf_(email);
+    if (body.action.indexOf('hr.') === 0 && !who.hr) throw err_('forbidden', 'This account is not an HR account.');
+    var out = fn(email, body.data || {}, who);
+    return json_(Object.assign({ ok: true }, out || {}));
+  } catch (x) {
+    if (x && x.code) return json_({ ok: false, code: x.code, message: x.message });
+    console.error(x && x.stack || x);
+    return json_({ ok: false, code: 'server', message: 'Something went wrong. Try again.' });
+  }
+}
+
+var ACTIONS = {
+  'whoami': function (email, d, who) { return { email: email, hr: who.hr, developer: who.dev, employee: who.emp }; },
+
+  /* ---- HR ---- */
+  'hr.overview': hrOverview_,
+  'hr.saveEmployees': hrSaveEmployees_,
+  'hr.setActive': hrSetActive_,
+  'hr.saveSettings': hrSaveSettings_,
+  'hr.draw': hrDraw_,
+  'hr.clearDraw': hrClearDraw_,
+  'hr.sendList': hrSendList_,
+  'hr.markSent': hrMarkSent_,
+  'hr.markBounced': hrMarkBounced_,
+  'hr.fixEmail': hrFixEmail_,
+  'hr.addLate': hrAddLate_,
+  'hr.leave': hrLeave_,
+
+  /* ---- employee ---- */
+  'me.page': mePage_,
+  'me.reveal': meReveal_,
+  'me.saveWishes': meSaveWishes_,
+  'me.setStage': meSetStage_,
+  'me.saveIdeas': meSaveIdeas_,
+  'me.send': meSend_,
+  'me.report': meReport_,
+  'me.guess': meGuess_
+};
+
+/* ------------------------------------------------------------------ helpers */
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function err_(code, message) { var e = new Error(message); e.code = code; return e; }
+function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
+function now_() { return new Date().toISOString(); }
+function lc_(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
+function str_(v) { return v instanceof Date ? v.toISOString() : String(v == null ? '' : v); }
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function sheet_(name) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!sh) throw err_('setup', 'The sheet is not set up yet. Ask the developer to run setup().');
+  return sh;
+}
+/** All data rows (header removed), every cell as a string. */
+function readTab_(name) {
+  var v = sheet_(name).getDataRange().getValues();
+  return v.slice(1).filter(function (r) { return r.some(function (c) { return c !== '' && c != null; }); })
+    .map(function (r) { return r.map(str_); });
+}
+/** Replace all data rows of a tab. */
+function writeTab_(name, rows) {
+  var sh = sheet_(name), w = TABS[name].length;
+  sh.clearContents();
+  var all = [TABS[name]].concat(rows.map(function (r) {
+    var o = r.slice(0, w); while (o.length < w) o.push(''); return o.map(str_);
+  }));
+  sh.getRange(1, 1, all.length, w).setValues(all);
+}
+
+function settings_() {
+  var o = {};
+  readTab_('Settings').forEach(function (r) { o[r[0]] = r[1]; });
+  return o;
+}
+function setSetting_(k, v) {
+  var rows = readTab_('Settings'), hit = false;
+  rows.forEach(function (r) { if (r[0] === k) { r[1] = v; hit = true; } });
+  if (!hit) rows.push([k, v]);
+  writeTab_('Settings', rows);
+}
+function publicSettings_(s) {
+  return {
+    event: s['Event name'] || 'Secret Santa', budget: s['Budget'] || '', currency: s['Currency'] || '₹',
+    giftDay: s['Gift day'] || '', where: s['Where'] || '', subject: s['E-mail subject'] || '',
+    appUrl: s['App URL'] || '', revealFrom: s['Reveal from'] || '',
+    showSanta: lc_(s['Show Santa on gift day']) !== 'no', chat: lc_(s['Chat']) !== 'off'
+  };
+}
+
+/* ------------------------------------------------------------- sign-in check */
+function auth_(token) {
+  if (!token) throw err_('signin', 'Sign in with Google first.');
+  var cache = CacheService.getScriptCache();
+  var ck = 'tok_' + hexOf_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(token))).slice(0, 40);
+  var hit = cache.get(ck);
+  if (hit) return hit;
+  var r = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw err_('signin', 'Your sign-in has expired. Sign in again.');
+  var p = JSON.parse(r.getContentText());
+  var exp = Number(p.exp) * 1000;
+  if (p.aud !== prop_('CLIENT_ID')) throw err_('signin', 'This sign-in is not for this app.');
+  if (['accounts.google.com', 'https://accounts.google.com'].indexOf(p.iss) < 0) throw err_('signin', 'Unknown sign-in issuer.');
+  if (String(p.email_verified) !== 'true') throw err_('signin', 'This Google account has no verified e-mail.');
+  if (!(exp > Date.now())) throw err_('signin', 'Your sign-in has expired. Sign in again.');
+  var email = lc_(p.email);
+  cache.put(ck, email, Math.max(1, Math.min(600, Math.floor((exp - Date.now()) / 1000))));
+  return email;
+}
+function roleOf_(email) {
+  var s = settings_();
+  var hrList = String(s['HR accounts'] || '').split(/[,;\s]+/).map(lc_).filter(String);
+  var dev = lc_(prop_('DEVELOPER'));
+  var emp = readTab_('Employees').some(function (r) { return lc_(r[1]) === email && r[3] !== 'Left'; });
+  return { hr: hrList.indexOf(email) >= 0 || email === dev, dev: email === dev, emp: emp };
+}
+
+/* ------------------------------------------------------------------ crypto */
+function bytes_(s) { return Utilities.newBlob(String(s)).getBytes(); }
+function text_(b) { return Utilities.newBlob(b).getDataAsString(); }
+function hexOf_(b) { return b.map(function (x) { var h = (x & 255).toString(16); return h.length < 2 ? '0' + h : h; }).join(''); }
+function sb_(x) { x = x & 255; return x > 127 ? x - 256 : x; } // to a signed Java byte
+var _rndCount = 0;
+function randomBytes_(n) {
+  var out = [];
+  while (out.length < n) {
+    var seed = Utilities.getUuid() + Utilities.getUuid() + (++_rndCount) + Date.now();
+    out = out.concat(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed));
+  }
+  return out.slice(0, n);
+}
+function randInt_(n) { // uniform 0..n-1 by rejection sampling
+  var lim = Math.floor(4294967296 / n) * n;
+  for (;;) {
+    var b = randomBytes_(4), v = ((b[0] & 255) * 16777216) + ((b[1] & 255) << 16) + ((b[2] & 255) << 8) + (b[3] & 255);
+    if (v < lim) return v % n;
+  }
+}
+function shuffle_(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = randInt_(i + 1), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+function hmac_(msgBytes, keyBytes) { return Utilities.computeHmacSha256Signature(msgBytes, keyBytes); }
+var _keys = null;
+function keys_() {
+  if (_keys) return _keys;
+  var k = prop_('SECRET_KEY');
+  if (!k) throw err_('setup', 'No secret key. Ask the developer to run setup().');
+  var master = Utilities.base64Decode(k);
+  _keys = { enc: hmac_(bytes_('enc'), master), mac: hmac_(bytes_('mac'), master), id: hmac_(bytes_('id'), master) };
+  return _keys;
+}
+/** Keyed hash of an e-mail: the same person always gets the same value, but it cannot be reversed without the key. */
+function hid_(email) { return hexOf_(hmac_(bytes_(lc_(email)), keys_().id)).slice(0, 24); }
+function threadId_(giverEmail, gifteeEmail) { return hexOf_(hmac_(bytes_(hid_(giverEmail) + '>' + hid_(gifteeEmail)), keys_().id)).slice(0, 20); }
+/** Encrypt-then-MAC: HMAC-SHA256 in counter mode for the stream, HMAC-SHA256 tag over iv+ciphertext. */
+function enc_(plain) {
+  var K = keys_(), iv = randomBytes_(16), pt = bytes_(plain), ct = [];
+  for (var blk = 0; blk * 32 < pt.length; blk++) {
+    var ks = hmac_(iv.concat([0, 0, sb_(blk >> 8), sb_(blk)]), K.enc);
+    for (var i = 0; i < 32 && blk * 32 + i < pt.length; i++) ct.push(sb_(pt[blk * 32 + i] ^ ks[i]));
+  }
+  var tag = hmac_(iv.concat(ct), K.mac).slice(0, 16);
+  return 'v1.' + Utilities.base64Encode(iv.concat(ct, tag));
+}
+function dec_(token) {
+  if (!token || String(token).indexOf('v1.') !== 0) throw err_('server', 'Unreadable data.');
+  var K = keys_(), all = Utilities.base64Decode(String(token).slice(3));
+  var iv = all.slice(0, 16), ct = all.slice(16, all.length - 16), tag = all.slice(all.length - 16);
+  var want = hmac_(iv.concat(ct), K.mac).slice(0, 16), diff = 0;
+  for (var t = 0; t < 16; t++) diff |= (want[t] ^ tag[t]);
+  if (diff !== 0 || tag.length !== 16) throw err_('server', 'Data failed its integrity check.');
+  var pt = [];
+  for (var blk = 0; blk * 32 < ct.length; blk++) {
+    var ks = hmac_(iv.concat([0, 0, sb_(blk >> 8), sb_(blk)]), K.enc);
+    for (var i = 0; i < 32 && blk * 32 + i < ct.length; i++) pt.push(sb_(ct[blk * 32 + i] ^ ks[i]));
+  }
+  return text_(pt);
+}
+function linkCode_() {
+  var A = 'abcdefghjkmnpqrstuvwxyz23456789', b = randomBytes_(12), s = '';
+  for (var i = 0; i < 12; i++) s += A[(b[i] & 255) % A.length];
+  return s;
+}
+
+/* -------------------------------------------------------------- list checks */
+var EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[a-z]{2,}$/i;
+/** Same checks as the dashboard (web/js/validate.js). Returns issues per row. */
+function checkRows_(rows) {
+  var seen = {}, dev = lc_(prop_('DEVELOPER'));
+  return rows.map(function (r) {
+    var issues = [], em = lc_(r.email);
+    if (!String(r.name || '').trim()) issues.push('Name is blank');
+    if (!em) issues.push('E-mail is blank');
+    else if (!EMAIL_RE.test(em)) issues.push('Not a valid e-mail');
+    else if (seen[em]) issues.push('Same e-mail as another row');
+    else seen[em] = 1;
+    if (em && em === dev) issues.push('The developer is organiser only, not in the draw');
+    return issues;
+  });
+}
+
+/* ------------------------------------------------------------------ people */
+function employees_() {
+  return readTab_('Employees').map(function (r) { return { name: r[0], email: lc_(r[1]), dept: r[2], active: r[3] || 'Yes' }; });
+}
+function writeEmployees_(list) { writeTab_('Employees', list.map(function (e) { return [e.name, e.email, e.dept || '', e.active || 'Yes']; })); }
+function inDraw_() { return employees_().filter(function (e) { return e.active === 'Yes'; }); }
+function statusRows_() { return readTab_('Status'); }
+function statusOf_(rows, email) { for (var i = 0; i < rows.length; i++) if (lc_(rows[i][0]) === email) return rows[i]; return null; }
+function drawRows_() { return readTab_('Draw'); }
+/** The e-mails are out once HR has sent from the current draw (a cleared Draw tab, e.g. next year's copy, means not sent). */
+function isSent_() { return !!settings_()['Sent at'] && drawRows_().length > 0; }
+
+/* ------------------------------------------------------------------ HR: read */
+function hrOverview_() {
+  var s = settings_(), emps = employees_(), st = statusRows_(), wishes = readTab_('Wishes'), gifts = readTab_('Gifts');
+  var msgs = readTab_('Messages'), checks = checkRows_(emps);
+  var byEmail = {}; st.forEach(function (r) { byEmail[lc_(r[0])] = r; });
+  var wishSet = {}; wishes.forEach(function (r) { if (r[1] || r[2] || r[3]) wishSet[lc_(r[0])] = 1; });
+  var stages = [0, 0, 0, 0]; gifts.forEach(function (g) { var k = STAGES.indexOf(g[1]); if (k >= 0) stages[k]++; });
+  var drawn = drawRows_().length;
+  var people = emps.map(function (e, i) {
+    var r = byEmail[e.email] || [];
+    return {
+      name: e.name, email: e.email, dept: e.dept, active: e.active, issues: checks[i],
+      sent: r[2] || '', opened: r[3] || '', revealed: r[4] || '', reminders: Number(r[5] || 0),
+      bounced: r[6] || '', wish: !!wishSet[e.email], inDraw: !!r[1]
+    };
+  });
+  var reported = msgs.filter(function (m) { return m[5]; }).map(function (m) {
+    var t = ''; try { t = dec_(m[3]); } catch (x) { t = '(unreadable)'; }
+    return { id: m[0], from: m[2] === 'santa' ? 'A Secret Santa' : 'A giftee', text: t, at: m[4], reportedAt: m[5] };
+  });
+  return {
+    settings: publicSettings_(s), drawAt: s['Draw at'] || '', sentAt: s['Sent at'] || '',
+    people: people, drawn: drawn, stages: stages, messages: msgs.length, reported: reported,
+    wrongOpens: st.reduce(function (a, r) { return a + Number(r[7] || 0); }, 0),
+    hrAccounts: String(s['HR accounts'] || '')
+  };
+}
+
+/* ---------------------------------------------------------------- HR: list */
+function hrSaveEmployees_(email, d) {
+  return withLock_(function () {
+    var rows = (d.rows || []).map(function (r) { return { name: String(r.name || '').trim(), email: lc_(r.email), dept: String(r.dept || '').trim(), active: 'Yes' }; });
+    if (!rows.length) throw err_('invalid', 'No rows to save.');
+    if (rows.length > 2000) throw err_('invalid', 'Too many rows (2,000 at most).');
+    var issues = checkRows_(rows), bad = [];
+    issues.forEach(function (x, i) { if (x.length) bad.push({ row: i + 1, issues: x }); });
+    if (bad.length) return { saved: false, bad: bad };
+    var sent = isSent_();
+    if (sent) throw err_('locked', 'The e-mails are already out. Use "Add a late joiner" or "Leaves" instead.');
+    var mode = d.mode === 'add' ? 'add' : 'replace';
+    var list = mode === 'add' ? employees_() : [];
+    var have = {}; list.forEach(function (e) { have[e.email] = 1; });
+    var added = 0, skipped = 0;
+    rows.forEach(function (r) { if (have[r.email]) { skipped++; return; } have[r.email] = 1; list.push(r); added++; });
+    var all = checkRows_(list);
+    if (all.some(function (x) { return x.length; })) throw err_('invalid', 'The list would have problems after saving.');
+    writeEmployees_(list);
+    var cleared = clearDrawIfAny_();
+    return { saved: true, added: added, skipped: skipped, total: list.length, drawCleared: cleared };
+  });
+}
+function hrSetActive_(email, d) {
+  return withLock_(function () {
+    if (isSent_()) throw err_('locked', 'The e-mails are already out. Use "Leaves" instead.');
+    var list = employees_(), hit = false, target = lc_(d.email);
+    list.forEach(function (e) { if (e.email === target) { e.active = d.active ? 'Yes' : 'No'; hit = true; } });
+    if (!hit) throw err_('not_found', 'No such person.');
+    writeEmployees_(list);
+    return { drawCleared: clearDrawIfAny_() };
+  });
+}
+function clearDrawIfAny_() {
+  if (!drawRows_().length) return false;
+  ['Draw', 'Status', 'Gifts', 'Messages'].forEach(function (t) { writeTab_(t, []); });
+  setSetting_('Draw at', '');
+  setSetting_('Sent at', '');
+  return true;
+}
+function hrSaveSettings_(email, d) {
+  return withLock_(function () {
+    var rows = readTab_('Settings'), v = d.values || {};
+    if (v['Budget'] != null && !/^\d{1,7}$/.test(String(v['Budget']).trim())) throw err_('invalid', 'Budget must be a whole number.');
+    ['Gift day', 'Reveal from'].forEach(function (k) {
+      if (v[k] && !/^\d{4}-\d{2}-\d{2}$/.test(String(v[k]))) throw err_('invalid', k + ' must be a date.');
+    });
+    if (v['App URL'] && !/^https:\/\/[^\s]+$/.test(String(v['App URL'])) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(String(v['App URL']))) throw err_('invalid', 'App URL must start with https://');
+    HR_EDITABLE.forEach(function (k) {
+      if (v[k] == null) return;
+      var val = String(v[k]).slice(0, 200), hit = false;
+      rows.forEach(function (r) { if (r[0] === k) { r[1] = val; hit = true; } });
+      if (!hit) rows.push([k, val]);
+    });
+    writeTab_('Settings', rows);
+    return { settings: publicSettings_(settings_()) };
+  });
+}
+
+/* ---------------------------------------------------------------- HR: draw */
+function hrDraw_() {
+  return withLock_(function () {
+    if (isSent_()) throw err_('locked', 'The e-mails are already out. The draw cannot be run again.');
+    var all = employees_(), issues = checkRows_(all);
+    if (issues.some(function (x) { return x.length; })) throw err_('invalid', 'Fix the flagged rows first.');
+    var people = inDraw_();
+    if (people.length < 3) throw err_('invalid', 'Add at least 3 people.');
+    var order = shuffle_(people), n = order.length;
+    var rows = [], status = [];
+    for (var i = 0; i < n; i++) {
+      var g = order[i], t = order[(i + 1) % n], code = linkCode_();
+      rows.push([code, hid_(g.email), hid_(t.email), enc_(g.email), enc_(t.email)]);
+      status.push([g.email, code, '', '', '', '0', '', '0', '0']);
+    }
+    verifyLoop_(rows, people);
+    writeTab_('Draw', rows);
+    writeTab_('Status', status);
+    writeTab_('Gifts', []);
+    writeTab_('Messages', []);
+    setSetting_('Draw at', now_());
+    setSetting_('Sent at', '');
+    return { drawn: n };
+  });
+}
+/** Re-check the saved pairs: one closed loop through everyone, nobody gets themselves. */
+function verifyLoop_(rows, people) {
+  var next = {}, n = rows.length;
+  rows.forEach(function (r) {
+    var g = dec_(r[3]), t = dec_(r[4]);
+    if (g === t) throw err_('server', 'Draw check failed (self).');
+    if (next[g]) throw err_('server', 'Draw check failed (giver twice).');
+    next[g] = t;
+  });
+  if (people && people.length !== n) throw err_('server', 'Draw check failed (count).');
+  var start = Object.keys(next)[0], cur = start, steps = 0;
+  do { cur = next[cur]; steps++; if (!cur) throw err_('server', 'Draw check failed (gap).'); } while (cur !== start && steps <= n);
+  if (steps !== n) throw err_('server', 'Draw check failed (more than one loop).');
+}
+function hrClearDraw_() {
+  return withLock_(function () {
+    if (isSent_()) throw err_('locked', 'The e-mails are already out. The draw cannot be cleared.');
+    return { cleared: clearDrawIfAny_() };
+  });
+}
+
+/* ---------------------------------------------------------------- HR: mail */
+function hrSendList_(email, d) {
+  var st = statusRows_(), emps = employees_(), names = {};
+  if (!st.length) throw err_('invalid', 'Run the draw first.');
+  emps.forEach(function (e) { names[e.email] = e.name; });
+  var want = d.which || 'unsent', only = (d.emails || []).map(lc_);
+  var list = st.filter(function (r) {
+    if (only.length) return only.indexOf(lc_(r[0])) >= 0;
+    if (want === 'all') return true;
+    if (want === 'remind') return r[2] && !r[6] && !r[4]; // sent, not bounced, not revealed
+    return !r[2]; // unsent
+  }).map(function (r) { return { email: lc_(r[0]), name: names[lc_(r[0])] || '', code: r[1] }; });
+  return { recipients: list, settings: publicSettings_(settings_()) };
+}
+function hrMarkSent_(email, d) {
+  return withLock_(function () {
+    var st = statusRows_(), sent = (d.sent || []).map(lc_), remind = !!d.reminder, t = now_();
+    st.forEach(function (r) {
+      if (sent.indexOf(lc_(r[0])) < 0) return;
+      if (remind) r[5] = String(Number(r[5] || 0) + 1);
+      else { r[2] = t; r[6] = ''; }
+    });
+    writeTab_('Status', st);
+    if (!remind && !settings_()['Sent at'] && sent.length) setSetting_('Sent at', t);
+    return { marked: sent.length };
+  });
+}
+function hrMarkBounced_(email, d) {
+  return withLock_(function () {
+    var st = statusRows_(), target = lc_(d.email), hit = statusOf_(st, target);
+    if (!hit) throw err_('not_found', 'No such person in the draw.');
+    hit[6] = d.bounced === false ? '' : now_();
+    writeTab_('Status', st);
+    return {};
+  });
+}
+/** Correct a wrong e-mail address everywhere (list, status, wishes, the encrypted pairs, gifts and chat threads). */
+function hrFixEmail_(email, d) {
+  return withLock_(function () {
+    var from = lc_(d.from), to = lc_(d.to);
+    if (!EMAIL_RE.test(to)) throw err_('invalid', 'Not a valid e-mail.');
+    var emps = employees_();
+    if (emps.some(function (e) { return e.email === to; })) throw err_('invalid', 'That e-mail is already on the list.');
+    if (to === lc_(prop_('DEVELOPER'))) throw err_('invalid', 'The developer is organiser only, not in the draw.');
+    var hit = emps.filter(function (e) { return e.email === from; })[0];
+    if (!hit) throw err_('not_found', 'No such person.');
+    hit.email = to; writeEmployees_(emps);
+    var st = statusRows_(); st.forEach(function (r) { if (lc_(r[0]) === from) { r[0] = to; r[6] = ''; } }); writeTab_('Status', st);
+    var w = readTab_('Wishes'); w.forEach(function (r) { if (lc_(r[0]) === from) r[0] = to; }); writeTab_('Wishes', w);
+    var dr = drawRows_();
+    if (dr.length) {
+      var oldThreads = {}, hf = hid_(from), ht = hid_(to);
+      dr.forEach(function (r) {
+        var g = dec_(r[3]), t = dec_(r[4]);
+        if (g !== from && t !== from) return;
+        var ng = g === from ? to : g, nt = t === from ? to : t;
+        oldThreads[threadId_(g, t)] = threadId_(ng, nt);
+        r[1] = hid_(ng); r[2] = hid_(nt); r[3] = enc_(ng); r[4] = enc_(nt);
+      });
+      writeTab_('Draw', dr);
+      var gifts = readTab_('Gifts'); gifts.forEach(function (r) { if (r[0] === hf) r[0] = ht; }); writeTab_('Gifts', gifts);
+      var msgs = readTab_('Messages'); msgs.forEach(function (m) { if (oldThreads[m[1]]) m[1] = oldThreads[m[1]]; }); writeTab_('Messages', msgs);
+    }
+    var code = (statusOf_(statusRows_(), to) || [])[1] || '';
+    return { email: to, name: hit.name, code: code };
+  });
+}
+
+/* ------------------------------------------- HR: changes after the e-mails are out */
+function hrAddLate_(email, d) {
+  return withLock_(function () {
+    if (!isSent_()) throw err_('invalid', 'The e-mails are not out yet. Add them to the list and run the draw again.');
+    var p = { name: String(d.name || '').trim(), email: lc_(d.email), dept: String(d.dept || '').trim(), active: 'Yes' };
+    var emps = employees_();
+    var issues = checkRows_(emps.concat([p])).pop();
+    if (issues.length) throw err_('invalid', issues.join(', '));
+    var dr = drawRows_(), k = randInt_(dr.length), row = dr[k];
+    var santa = dec_(row[3]), oldGiftee = dec_(row[4]);
+    // santa -> newcomer -> oldGiftee
+    row[2] = hid_(p.email); row[4] = enc_(p.email);
+    var code = linkCode_();
+    dr.splice(k + 1, 0, [code, hid_(p.email), hid_(oldGiftee), enc_(p.email), enc_(oldGiftee)]);
+    verifyLoop_(dr);
+    emps.push(p); writeEmployees_(emps);
+    writeTab_('Draw', dr);
+    var st = statusRows_(); st.push([p.email, code, '', '', '', '0', '', '0', '0']);
+    var ss = statusOf_(st, santa); if (ss) ss[4] = '';
+    writeTab_('Status', st);
+    resetGift_(santa);
+    notifyChange_(santa, ss ? ss[1] : '');
+    return { email: p.email, name: p.name, code: code, santaNotified: true };
+  });
+}
+function hrLeave_(email, d) {
+  return withLock_(function () {
+    var who = lc_(d.email), emps = employees_(), e = emps.filter(function (x) { return x.email === who; })[0];
+    if (!e) throw err_('not_found', 'No such person.');
+    var dr = drawRows_();
+    if (!isSent_()) { e.active = 'Left'; writeEmployees_(emps); return { drawCleared: clearDrawIfAny_() }; }
+    if (dr.length <= 3) throw err_('invalid', 'That would leave fewer than 3 people in the draw.');
+    var mine = -1, santaRow = -1;
+    dr.forEach(function (r, i) { if (dec_(r[3]) === who) mine = i; if (dec_(r[4]) === who) santaRow = i; });
+    if (mine < 0 || santaRow < 0) throw err_('not_found', 'Not in the draw.');
+    var santa = dec_(dr[santaRow][3]), myGiftee = dec_(dr[mine][4]);
+    dr[santaRow][2] = hid_(myGiftee); dr[santaRow][4] = enc_(myGiftee);
+    dr.splice(mine, 1);
+    verifyLoop_(dr);
+    writeTab_('Draw', dr);
+    e.active = 'Left'; writeEmployees_(emps);
+    var st = statusRows_().filter(function (r) { return lc_(r[0]) !== who; });
+    var ss = statusOf_(st, santa); if (ss) ss[4] = '';
+    writeTab_('Status', st);
+    writeTab_('Gifts', readTab_('Gifts').filter(function (g) { return g[0] !== hid_(who); }));
+    resetGift_(santa);
+    notifyChange_(santa, ss ? ss[1] : '');
+    return { santaNotified: true };
+  });
+}
+function resetGift_(giverEmail) {
+  var gifts = readTab_('Gifts'), h = hid_(giverEmail);
+  writeTab_('Gifts', gifts.filter(function (g) { return g[0] !== h; }));
+}
+/** The change notice goes from the script (the sheet owner's account), never through HR, so HR never learns whose person changed. */
+function notifyChange_(santaEmail, code) {
+  var s = publicSettings_(settings_());
+  var link = (s.appUrl || '').replace(/\/$/, '') + '/s/' + code;
+  MailApp.sendEmail({
+    to: santaEmail,
+    subject: s.event + ': your person has changed',
+    body: 'Someone joined or left ' + s.event + ', so the person you are Secret Santa for has changed.\n\nOpen your page to see who it is now:\n' + link + '\n\nYou will be asked to sign in with Google. Please keep it a secret!',
+    name: s.event
+  });
+}
+
+/* ------------------------------------------------------------- employee page */
+function myStatus_(email, code) {
+  var st = statusRows_(), row = null, idx = -1;
+  for (var i = 0; i < st.length; i++) if (st[i][1] === code) { row = st[i]; idx = i; }
+  if (!row) throw err_('not_found', 'This link is not active. It may be from an old draw.');
+  if (lc_(row[0]) !== email) {
+    row[7] = String(Number(row[7] || 0) + 1);
+    writeTab_('Status', st);
+    throw err_('not_for_you', 'This link was sent to someone else, so nothing is shown.');
+  }
+  return { rows: st, row: row, idx: idx };
+}
+function myPair_(email) {
+  var h = hid_(email), dr = drawRows_(), giftee = '', santa = '';
+  dr.forEach(function (r) { if (r[1] === h) giftee = dec_(r[4]); if (r[2] === h) santa = dec_(r[3]); });
+  return { giftee: giftee, santa: santa };
+}
+function wishOf_(email) {
+  var r = readTab_('Wishes').filter(function (w) { return lc_(w[0]) === email; })[0];
+  return r ? { likes: split_(r[1]), avoid: split_(r[2]), note: r[3] } : { likes: [], avoid: [], note: '' };
+}
+function split_(s) { return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(String); }
+function dayStr_(d) { return Utilities.formatDate(d || new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+function isGiftDay_(s) { return !!s.giftDay && dayStr_() >= s.giftDay; }
+function revealOpen_(s) { return !s.revealFrom || dayStr_() >= s.revealFrom; }
+
+function mePage_(email, d) {
+  return withLock_(function () { return pageData_(email, d); });
+}
+function pageData_(email, d) {
+  {
+    var m = myStatus_(email, String(d.code || ''));
+    var s = publicSettings_(settings_()), emps = employees_(), byEmail = {};
+    emps.forEach(function (e) { byEmail[e.email] = e; });
+    if (!m.row[3]) { m.row[3] = now_(); writeTab_('Status', m.rows); }
+    var pair = myPair_(email), revealed = !!m.row[4], giftDay = isGiftDay_(s);
+    var out = {
+      me: { name: (byEmail[email] || {}).name || '', email: email },
+      settings: s, giftDay: giftDay, revealOpen: revealOpen_(s), revealed: revealed,
+      wish: wishOf_(email), catalogue: { likes: LIKES, avoid: AVOID }, stages: STAGES
+    };
+    var gh = hid_(email), gift = readTab_('Gifts').filter(function (g) { return g[0] === gh; })[0];
+    out.gift = { stage: gift ? Math.max(0, STAGES.indexOf(gift[1])) : 0, saved: gift ? split_(gift[2]).map(function (x) { return x.replace(/;/g, ','); }) : [] };
+    if (revealed && pair.giftee) {
+      var g = byEmail[pair.giftee] || {};
+      out.giftee = { name: g.name || '', dept: g.dept || '', wish: wishOf_(pair.giftee) };
+    } else if (revealOpen_(s) && pair.giftee) {
+      // the name is sent only so the reveal animation can play; the page asks to reveal first
+      out.giftee = { name: (byEmail[pair.giftee] || {}).name || '', dept: (byEmail[pair.giftee] || {}).dept || '', wish: null };
+    }
+    if (s.chat) out.chat = threads_(email, pair, revealed);
+    var guesses = parseInt(m.row[8] || '0', 10) || 0;
+    if (giftDay && s.showSanta) {
+      out.guess = { used: guesses, max: MAX_GUESSES, options: emps.filter(function (e) { return e.active === 'Yes' && e.email !== email; }).map(function (e) { return e.name; }).sort() };
+      if (guesses >= MAX_GUESSES || String(m.row[8]).indexOf('ok') >= 0) out.guess.santa = (byEmail[pair.santa] || {}).name || '';
+      out.guess.right = String(m.row[8]).indexOf('ok') >= 0;
+    }
+    return out;
+  }
+}
+function threads_(email, pair, revealed) {
+  var msgs = readTab_('Messages');
+  function list(tid, mySide) {
+    return msgs.filter(function (m) { return m[1] === tid; }).map(function (m) {
+      var mine = m[2] === mySide;
+      if (m[5] && !mine) return { id: m[0], mine: false, hidden: true, at: m[4] };
+      var t = ''; try { t = dec_(m[3]); } catch (x) { t = '(unreadable)'; }
+      return { id: m[0], mine: mine, text: t, at: m[4], reported: !!m[5] };
+    });
+  }
+  return {
+    person: revealed && pair.giftee ? list(threadId_(email, pair.giftee), 'santa') : null,
+    santa: pair.santa ? list(threadId_(pair.santa, email), 'person') : []
+  };
+}
+function meReveal_(email, d) {
+  return withLock_(function () {
+    var m = myStatus_(email, String(d.code || ''));
+    if (!revealOpen_(publicSettings_(settings_()))) throw err_('locked', 'Not yet. Your person can be opened from the date in the e-mail.');
+    if (!m.row[4]) { m.row[4] = now_(); writeTab_('Status', m.rows); }
+    return pageData_(email, d);
+  });
+}
+function meSaveWishes_(email, d) {
+  return withLock_(function () {
+    myStatus_(email, String(d.code || ''));
+    var likes = (d.likes || []).filter(function (x) { return LIKES.indexOf(x) >= 0; });
+    var avoid = (d.avoid || []).filter(function (x) { return AVOID.indexOf(x) >= 0; });
+    var note = String(d.note || '').replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_NOTE);
+    var rows = readTab_('Wishes').filter(function (r) { return lc_(r[0]) !== email; });
+    rows.push([email, likes.join(', '), avoid.join(', '), note, now_()]);
+    writeTab_('Wishes', rows);
+    return { wish: { likes: likes, avoid: avoid, note: note } };
+  });
+}
+function giftRow_(email, fn) {
+  var rows = readTab_('Gifts'), h = hid_(email), r = rows.filter(function (g) { return g[0] === h; })[0];
+  if (!r) { r = [h, STAGES[0], '', '']; rows.push(r); }
+  fn(r); r[3] = now_();
+  writeTab_('Gifts', rows);
+  return r;
+}
+function meSetStage_(email, d) {
+  return withLock_(function () {
+    myStatus_(email, String(d.code || ''));
+    var k = Number(d.stage);
+    if (!(k >= 0 && k < STAGES.length)) throw err_('invalid', 'Unknown stage.');
+    giftRow_(email, function (r) { r[1] = STAGES[k]; });
+    return { stage: k };
+  });
+}
+function meSaveIdeas_(email, d) {
+  return withLock_(function () {
+    myStatus_(email, String(d.code || ''));
+    var saved = (d.saved || []).slice(0, 12).map(function (x) { return String(x).replace(/,/g, ';').slice(0, 80); });
+    giftRow_(email, function (r) { r[2] = saved.join(', '); });
+    return {};
+  });
+}
+function meSend_(email, d) {
+  return withLock_(function () {
+    var m = myStatus_(email, String(d.code || ''));
+    var s = publicSettings_(settings_());
+    if (!s.chat) throw err_('locked', 'Chat is off.');
+    var text = String(d.text || '').replace(/\s+/g, ' ').trim();
+    if (!text) throw err_('invalid', 'Type a message first.');
+    if (text.length > MAX_MSG) throw err_('invalid', 'Keep it under ' + MAX_MSG + ' characters.');
+    var pair = myPair_(email), tid, side;
+    if (d.to === 'person') {
+      if (!m.row[4]) throw err_('locked', 'Reveal your person first.');
+      tid = threadId_(email, pair.giftee); side = 'santa';
+    } else if (d.to === 'santa') {
+      tid = threadId_(pair.santa, email); side = 'person';
+    } else throw err_('invalid', 'Unknown chat.');
+    var rows = readTab_('Messages'), today = dayStr_();
+    var mineToday = rows.filter(function (r) { return r[1] === tid && r[2] === side && String(r[4]).slice(0, 10) === today; }).length;
+    if (mineToday >= 40) throw err_('limit', 'That is a lot of messages for one day. Try again tomorrow.');
+    rows.push([hexOf_(randomBytes_(6)), tid, side, enc_(text), now_(), '']);
+    writeTab_('Messages', rows);
+    return { chat: threads_(email, pair, !!m.row[4]) };
+  });
+}
+function meReport_(email, d) {
+  return withLock_(function () {
+    var m = myStatus_(email, String(d.code || ''));
+    var pair = myPair_(email), rows = readTab_('Messages');
+    var mine = [];
+    if (pair.giftee && m.row[4]) mine.push([threadId_(email, pair.giftee), 'person']); // messages from my person
+    if (pair.santa) mine.push([threadId_(pair.santa, email), 'santa']); // messages from my santa
+    var hit = rows.filter(function (r) { return r[0] === d.id && mine.some(function (t) { return t[0] === r[1] && t[1] === r[2]; }); })[0];
+    if (!hit) throw err_('not_found', 'Message not found.');
+    hit[5] = now_();
+    writeTab_('Messages', rows);
+    return { chat: threads_(email, pair, !!m.row[4]) };
+  });
+}
+function meGuess_(email, d) {
+  return withLock_(function () {
+    var m = myStatus_(email, String(d.code || ''));
+    var s = publicSettings_(settings_());
+    if (!isGiftDay_(s) || !s.showSanta) throw err_('locked', 'The guessing game opens on gift day.');
+    var raw = String(m.row[8] || '0'), used = parseInt(raw, 10) || 0;
+    if (raw.indexOf('ok') >= 0 || used >= MAX_GUESSES) throw err_('locked', 'No guesses left.');
+    var pair = myPair_(email), santaName = ((employees_().filter(function (e) { return e.email === pair.santa; })[0]) || {}).name || '';
+    var right = String(d.name || '').trim() === santaName;
+    used++;
+    m.row[8] = String(used) + (right ? 'ok' : '');
+    writeTab_('Status', m.rows);
+    var out = { right: right, used: used, max: MAX_GUESSES };
+    if (right || used >= MAX_GUESSES) out.santa = santaName;
+    return out;
+  });
+}

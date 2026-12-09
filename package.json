@@ -1,0 +1,12 @@
+{
+  "name": "secret-santa",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Secret Santa: Vercel frontend + one private Google Sheet guarded by a small Apps Script.",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev/server.mjs",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}

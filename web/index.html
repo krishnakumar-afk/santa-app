@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Secret Santa</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/app.css">
+<style>
+.land{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(1000px 500px at 80% -10%,#24557a 0%,transparent 60%),linear-gradient(160deg,var(--night),var(--night2));color:#fff}
+.land .box0{max-width:560px;text-align:center}
+.land h1{font-family:var(--serif);font-size:44px;line-height:1.1;margin:14px 0}
+.land h1 em{color:var(--gold)}
+.land p{color:#c8d7e3;font-size:16px}
+.land .mk{width:56px;height:56px;border-radius:16px;background:var(--berry);display:grid;place-items:center;margin:0 auto}
+@media(max-width:500px){.land h1{font-size:32px}}
+</style>
+</head>
+<body>
+<div class="land"><div class="box0">
+  <div class="mk"><svg class="ic lg" aria-hidden="true"><use href="#i-gift"/></svg></div>
+  <h1>Everyone gives one.<br>Everyone gets one.<br><em>Only the giver knows.</em></h1>
+  <p>Got a Secret Santa e-mail? Open the link in it: it takes you straight to your own page.</p>
+  <div class="cta" style="justify-content:center;margin-top:22px"><a class="btn b-ghost" href="/hr">HR dashboard</a></div>
+</div></div>
+<script src="/config.js"></script>
+<script type="module" src="/js/core.js"></script>
+</body>
+</html>

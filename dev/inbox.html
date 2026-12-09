@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Secret Santa · local test inbox</title>
+<link rel="stylesheet" href="/css/base.css"><link rel="stylesheet" href="/css/app.css">
+<style>.wrap0{max-width:1100px;margin:0 auto;padding:20px}.m{background:#fff;border-radius:12px;box-shadow:var(--sh);padding:12px 14px;margin-bottom:10px;font-size:13px}.m pre{white-space:pre-wrap;font-family:inherit;margin:6px 0 0;color:#46525e}
+.tabs0 button{margin:0 4px 6px 0}.grid0{overflow:auto;max-height:420px;background:#fff;border-radius:12px;box-shadow:var(--sh)}.grid0 table{border-collapse:collapse;font-size:12px}.grid0 td,.grid0 th{border:1px solid #e3e6e8;padding:5px 8px;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}.grid0 th{background:#fdf2e3}</style></head>
+<body><div class="wrap0">
+<div class="eyebrow">Local test mode only · never deployed</div>
+<h2>Test inbox and sheet</h2>
+<p class="lead">Every e-mail "sent" by HR's Gmail or by the script lands here. Open a link, then sign in as the person it was sent to (or as someone else, to see the block).</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+  <a class="btn b-berry b-sm" href="/hr" target="_blank">Open HR dashboard</a>
+  <button class="btn b-line b-sm" id="gd">Pretend it is gift day</button>
+  <button class="btn b-line b-sm" id="ngd">Gift day back to 24 Dec</button>
+  <button class="btn b-line b-sm" id="reset">Reset all test data</button>
+</div>
+<div class="g2" style="align-items:start"><div><h3>Sent e-mails</h3><div id="mails"></div></div>
+<div><h3>The Google Sheet (as the developer sees it)</h3><div class="tabs0" id="tabs"></div><div class="grid0" id="grid"></div></div></div>
+</div>
+<script type="module">
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let tab='Employees';
+async function load(){
+  const m=await fetch('/dev/outbox').then(r=>r.json());
+  document.getElementById('mails').innerHTML=m.length?m.map(x=>`<div class="m"><b>${esc(x.subject)}</b><br><span class="muted">${x.via==='script'?'From the script (sheet owner)':'From HR\'s Gmail'} → ${esc(x.to)} · ${new Date(x.at).toLocaleTimeString()}</span><pre>${esc(x.body).replace(/(https?:\/\/\S+)/g,'<a href="$1" target="_blank">$1</a>')}</pre></div>`).join(''):'<p class="muted">Nothing sent yet.</p>';
+  const s=await fetch('/dev/sheet').then(r=>r.json());
+  document.getElementById('tabs').innerHTML=Object.keys(s).map(k=>`<button class="fchip ${k===tab?'on':''}" data-t="${k}">${k}</button>`).join('');
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;load()});
+  const rows=s[tab]||[];
+  document.getElementById('grid').innerHTML=`<table>${rows.map((r,i)=>`<tr>${r.map(c=>i?`<td title="${esc(c)}">${esc(c)}</td>`:`<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table>`;
+}
+const post=(u,b)=>fetch(u,{method:'POST',body:JSON.stringify(b||{})}).then(load);
+const today=new Date().toISOString().slice(0,10);
+document.getElementById('gd').onclick=()=>post('/dev/setting',{k:'Gift day',v:today});
+document.getElementById('ngd').onclick=()=>post('/dev/setting',{k:'Gift day',v:'2026-12-24'});
+document.getElementById('reset').onclick=()=>{if(confirm('Reset all local test data?'))post('/dev/reset')};
+load();setInterval(load,4000);
+</script></body></html>
