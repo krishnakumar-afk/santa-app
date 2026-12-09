@@ -93,6 +93,7 @@ var ACTIONS = {
   'hr.overview': hrOverview_,
   'hr.saveEmployees': hrSaveEmployees_,
   'hr.setActive': hrSetActive_,
+  'hr.setRoster': hrSetRoster_,
   'hr.saveSettings': hrSaveSettings_,
   'hr.draw': hrDraw_,
   'hr.clearDraw': hrClearDraw_,
@@ -278,10 +279,19 @@ function checkRows_(rows) {
 }
 
 /* ------------------------------------------------------------------ people */
-function employees_() {
-  return readTab_('Employees').map(function (r) { return { name: r[0], email: lc_(r[1]), dept: r[2], active: r[3] || 'Yes' }; });
+/**
+ * Active column = the roster. "Yes" = in this year's draw, "No" (or blank) = not picked, "Left" = left after the e-mails went out.
+ * A blank cell counts as "No", so a list pasted straight into the sheet sends nothing until HR picks the roster.
+ */
+function activeOf_(v) {
+  v = lc_(v);
+  if (v === 'left') return 'Left';
+  return ['yes', 'y', 'true', '1', 'x', 'in'].indexOf(v) >= 0 ? 'Yes' : 'No';
 }
-function writeEmployees_(list) { writeTab_('Employees', list.map(function (e) { return [e.name, e.email, e.dept || '', e.active || 'Yes']; })); }
+function employees_() {
+  return readTab_('Employees').map(function (r) { return { name: String(r[0]).trim(), email: lc_(r[1]), dept: String(r[2]).trim(), active: activeOf_(r[3]) }; });
+}
+function writeEmployees_(list) { writeTab_('Employees', list.map(function (e) { return [e.name, e.email, e.dept || '', e.active || 'No']; })); }
 function inDraw_() { return employees_().filter(function (e) { return e.active === 'Yes'; }); }
 function statusRows_() { return readTab_('Status'); }
 function statusOf_(rows, email) { for (var i = 0; i < rows.length; i++) if (lc_(rows[i][0]) === email) return rows[i]; return null; }
@@ -320,7 +330,8 @@ function hrOverview_() {
 /* ---------------------------------------------------------------- HR: list */
 function hrSaveEmployees_(email, d) {
   return withLock_(function () {
-    var rows = (d.rows || []).map(function (r) { return { name: String(r.name || '').trim(), email: lc_(r.email), dept: String(r.dept || '').trim(), active: 'Yes' }; });
+    var act = d.inRoster === false ? 'No' : 'Yes';
+    var rows = (d.rows || []).map(function (r) { return { name: String(r.name || '').trim(), email: lc_(r.email), dept: String(r.dept || '').trim(), active: act }; });
     if (!rows.length) throw err_('invalid', 'No rows to save.');
     if (rows.length > 2000) throw err_('invalid', 'Too many rows (2,000 at most).');
     var issues = checkRows_(rows), bad = [];
@@ -333,21 +344,29 @@ function hrSaveEmployees_(email, d) {
     var have = {}; list.forEach(function (e) { have[e.email] = 1; });
     var added = 0, skipped = 0;
     rows.forEach(function (r) { if (have[r.email]) { skipped++; return; } have[r.email] = 1; list.push(r); added++; });
-    var all = checkRows_(list);
-    if (all.some(function (x) { return x.length; })) throw err_('invalid', 'The list would have problems after saving.');
     writeEmployees_(list);
     var cleared = clearDrawIfAny_();
     return { saved: true, added: added, skipped: skipped, total: list.length, drawCleared: cleared };
   });
 }
-function hrSetActive_(email, d) {
+function hrSetActive_(email, d) { return hrSetRoster_(email, { emails: [d.email], active: d.active }); }
+/** HR picks the roster: put the given people in (active: true) or take them out (active: false). */
+function hrSetRoster_(email, d) {
   return withLock_(function () {
-    if (isSent_()) throw err_('locked', 'The e-mails are already out. Use "Leaves" instead.');
-    var list = employees_(), hit = false, target = lc_(d.email);
-    list.forEach(function (e) { if (e.email === target) { e.active = d.active ? 'Yes' : 'No'; hit = true; } });
-    if (!hit) throw err_('not_found', 'No such person.');
+    if (isSent_()) throw err_('locked', 'The e-mails are already out. Use "Add a late joiner" or "Leaves" instead.');
+    var want = {}, n = 0;
+    (d.emails || []).forEach(function (e) { want[lc_(e)] = 1; n++; });
+    if (!n) throw err_('invalid', 'Choose at least one person.');
+    var list = employees_(), to = d.active ? 'Yes' : 'No', changed = 0, found = 0;
+    list.forEach(function (e) {
+      if (!want[e.email] || e.active === 'Left') return;
+      found++;
+      if (e.active !== to) { e.active = to; changed++; }
+    });
+    if (!found) throw err_('not_found', 'No such person.');
+    if (!changed) return { changed: 0, drawCleared: false, inRoster: inDraw_().length };
     writeEmployees_(list);
-    return { drawCleared: clearDrawIfAny_() };
+    return { changed: changed, drawCleared: clearDrawIfAny_(), inRoster: list.filter(function (e) { return e.active === 'Yes'; }).length };
   });
 }
 function clearDrawIfAny_() {
@@ -380,10 +399,9 @@ function hrSaveSettings_(email, d) {
 function hrDraw_() {
   return withLock_(function () {
     if (isSent_()) throw err_('locked', 'The e-mails are already out. The draw cannot be run again.');
-    var all = employees_(), issues = checkRows_(all);
-    if (issues.some(function (x) { return x.length; })) throw err_('invalid', 'Fix the flagged rows first.');
-    var people = inDraw_();
-    if (people.length < 3) throw err_('invalid', 'Add at least 3 people.');
+    var people = inDraw_(), issues = checkRows_(people);
+    if (issues.some(function (x) { return x.length; })) throw err_('invalid', 'Fix the flagged people in the roster first.');
+    if (people.length < 3) throw err_('invalid', 'Pick at least 3 people for the roster.');
     var order = shuffle_(people), n = order.length;
     var rows = [], status = [];
     for (var i = 0; i < n; i++) {

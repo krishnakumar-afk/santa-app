@@ -124,3 +124,8 @@ dialog::backdrop{background:rgba(14,34,51,.45)}
 .savebar{display:flex;gap:8px;align-items:center;margin-top:10px}
 .conf{position:fixed}
 .box .bh{justify-content:flex-start}
+/* roster picking */
+.rbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-2px 0 10px;font-size:12.5px;color:var(--muted)}
+.rbar span{margin-right:auto;font-weight:600}
+.rchk{width:18px;height:18px;accent-color:var(--pine);flex:none;cursor:pointer;margin:0}
+.erow .iss.soft{color:var(--muted)}

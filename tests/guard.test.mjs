@@ -268,3 +268,32 @@ test('next year: a copy with the Draw tab cleared is open for a new draw', () =>
   assert.equal(g.call('hr.draw', HR).drawn, 4);
   assert.equal(g.call('hr.overview', HR).sentAt, '');
 });
+
+test('roster: HR picks who is in; blank Active means not picked', () => {
+  const g = fresh(0);
+  // a list typed straight into the sheet, Active left blank, one bad row that HR will not pick
+  g.setTab('Employees', [...people(6).map(p => [p.name, p.email, p.dept, '']), ['Broken Row', 'broken@nowhere', 'IT', '']]);
+  let o = g.call('hr.overview', HR);
+  assert.equal(o.people.filter(p => p.active === 'Yes').length, 0, 'nobody in the roster yet');
+  assert.equal(g.call('hr.draw', HR).code, 'invalid', 'fewer than 3 picked');
+  const r = g.call('hr.setRoster', HR, { emails: ['p1@demo.test', 'P2@demo.test', 'p3@demo.test', 'p4@demo.test'], active: true });
+  assert.equal(r.changed, 4); assert.equal(r.inRoster, 4);
+  assert.equal(g.call('hr.draw', HR).drawn, 4, 'the unpicked broken row does not block the draw');
+  assertOneLoop(pairs(g), 4);
+  // changing the roster before sending clears the draw
+  const r2 = g.call('hr.setRoster', HR, { emails: ['p4@demo.test'], active: false });
+  assert.equal(r2.drawCleared, true); assert.equal(r2.inRoster, 3);
+  assert.equal(g.call('hr.setRoster', HR, { emails: ['p4@demo.test'], active: false }).changed, 0, 'no-op');
+  // picking the broken row blocks the draw until it is fixed
+  g.call('hr.setRoster', HR, { emails: ['broken@nowhere'], active: true });
+  assert.equal(g.call('hr.draw', HR).code, 'invalid');
+  g.call('hr.setRoster', HR, { emails: ['broken@nowhere'], active: false });
+  g.call('hr.draw', HR);
+  const l = g.call('hr.sendList', HR, {}); g.call('hr.markSent', HR, { sent: l.recipients.map(x => x.email) });
+  assert.equal(g.call('hr.setRoster', HR, { emails: ['p5@demo.test'], active: true }).code, 'locked');
+  assert.equal(g.call('hr.setRoster', 'p1@demo.test', { emails: ['p5@demo.test'], active: true }).code, 'forbidden');
+  // an import can leave people out of the roster
+  const h = fresh(0);
+  h.call('hr.saveEmployees', HR, { rows: people(5), inRoster: false });
+  assert.equal(h.call('hr.overview', HR).people.filter(p => p.active === 'Yes').length, 0);
+});

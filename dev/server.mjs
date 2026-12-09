@@ -23,7 +23,8 @@ function seed() {
   gas = createGas({ developer: DEV, clientId: 'dev-client' });
   gas.setSetting('HR accounts', HR);
   gas.setSetting('App URL', `http://127.0.0.1:${PORT}`);
-  gas.call('hr.saveEmployees', HR, { rows: SEED });
+  // like a list typed straight into the sheet: Active left blank, so HR still has to pick the roster
+  gas.setTab('Employees', SEED.map(p => [p.name, p.email, p.dept, '']));
   outbox = [];
   save();
 }

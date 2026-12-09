@@ -3,7 +3,7 @@ import { $, $$, esc, ic, ini, colorOf, fmtDate, ago, toast, confetti, busy, sign
 import { parseList, checkList } from './validate.js';
 import { inviteMail } from './mail.js';
 
-const S = { user: null, ov: null, view: 'dash', filter: 'all', q: '', importOpen: false, importText: '', importMode: 'replace' };
+const S = { user: null, ov: null, view: 'dash', filter: 'all', dept: '', q: '', importOpen: false, importText: '', importMode: 'replace', importIn: true };
 const STAGES = [['bulb', 'Thinking'], ['cart', 'Bought'], ['box', 'Wrapped'], ['gift', 'Ready']];
 const app = $('#app');
 
@@ -44,12 +44,13 @@ async function act(fn, btn, label) {
 
 /* ---------------------------------------------------------------- derived */
 const inDrawList = () => S.ov.people.filter(p => p.active === 'Yes');
-const flagged = () => S.ov.people.filter(p => p.issues.length);
+/** Only people in the roster can block the draw; a broken row nobody picked does not. */
+const flagged = () => inDrawList().filter(p => p.issues.length);
 const sentOut = () => !!S.ov.sentAt;
 const drawn = () => S.ov.drawn > 0;
 function statusOf(p) {
   if (p.active === 'Left') return ['c-out', 'Left'];
-  if (p.active !== 'Yes') return ['c-out', 'Not taking part'];
+  if (p.active !== 'Yes') return ['c-out', 'Not picked'];
   if (p.issues.length) return ['c-bad', 'Needs fixing'];
   if (p.bounced) return ['c-bounced', 'Bounced'];
   if (p.revealed) return ['c-revealed', 'Revealed'];
@@ -84,13 +85,13 @@ function vDash() {
   const sent = people.filter(p => p.sent).length, opened = people.filter(p => p.opened).length, revealed = people.filter(p => p.revealed).length;
   const wish = people.filter(p => p.wish).length, ready = ov.stages[3];
   const step = !n || flagged().length ? 0 : !drawn() ? 1 : !sentOut() || people.some(p => !p.sent) ? 2 : 3;
-  const steps = [['Add people', `${n} taking part`, 'emps'], ['Run the draw', drawn() ? `${ov.drawn} have a Santa` : 'Not yet', 'draw'], ['Send the e-mails', sentOut() ? `${sent} of ${n} sent` : 'Not yet', 'mail'], ['Track and remind', `${revealed} revealed`, 'dash']];
+  const steps = [['Pick the roster', `${n} picked`, 'emps'], ['Run the draw', drawn() ? `${ov.drawn} have a Santa` : 'Not yet', 'draw'], ['Send the e-mails', sentOut() ? `${sent} of ${n} sent` : 'Not yet', 'mail'], ['Track and remind', `${revealed} revealed`, 'dash']];
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
   const notOpened = people.filter(p => p.sent && !p.revealed && !p.bounced).length;
   $('#view').innerHTML = head(esc(ov.settings.event), `Gift day ${fmtDate(ov.settings.giftDay)} · Budget ${esc(ov.settings.currency)}${esc(ov.settings.budget)} · ${esc(ov.settings.where)}`, `<button class="btn b-line b-sm" id="reload">${ic('refresh')}Refresh</button>`) +
   `<div class="steps">${steps.map(([t, s, v], i) => `<button class="stp ${i < step ? 'done' : ''} ${i === step ? 'cur' : ''}" data-go="${v}"><span class="no">${i < step ? ic('check') : i + 1}</span><span>${t}<small>${s}</small></span></button>`).join('')}</div>
   <div class="kpis">
-    ${[['Taking part', n, ''], ['E-mails sent', sent, pct(sent, n)], ['Opened their link', opened, pct(opened, n)], ['Revealed their person', revealed, pct(revealed, n)]].map(([l, v, p]) => `<div class="kpi"><span>${l}</span><b>${v}</b>${p !== '' ? `<div class="bar"><i style="width:${p}%;background:var(--pine)"></i></div>` : ''}</div>`).join('')}
+    ${[['In the roster', n, ''], ['E-mails sent', sent, pct(sent, n)], ['Opened their link', opened, pct(opened, n)], ['Revealed their person', revealed, pct(revealed, n)]].map(([l, v, p]) => `<div class="kpi"><span>${l}</span><b>${v}</b>${p !== '' ? `<div class="bar"><i style="width:${p}%;background:var(--pine)"></i></div>` : ''}</div>`).join('')}
   </div>
   <div class="g2">
     <div class="box"><div class="bh">${ic('gift')} Gifts</div>
@@ -112,40 +113,66 @@ function vDash() {
   const rm = $('#remind'); if (rm) rm.onclick = () => sendFlow({ which: 'remind', reminder: true });
 }
 
-/* ---------------------------------------------------------------- employees */
+/* ---------------------------------------------------------------- employees and the roster */
+function matches(p) {
+  const q = S.q.toLowerCase();
+  const f = S.filter;
+  return (f === 'all' || (f === 'in' && p.active === 'Yes') || (f === 'out' && p.active === 'No') || (f === 'flag' && p.issues.length) || (f === 'bounce' && p.bounced)) &&
+    (!S.dept || p.dept === S.dept) && (!q || (p.name + ' ' + p.email + ' ' + p.dept).toLowerCase().includes(q));
+}
 function vEmps() {
   const ov = S.ov, locked = sentOut();
-  const q = S.q.toLowerCase();
-  const list = ov.people.filter(p => (S.filter === 'all' || (S.filter === 'flag' && p.issues.length) || (S.filter === 'out' && p.active !== 'Yes') || (S.filter === 'bounce' && p.bounced)) && (!q || (p.name + ' ' + p.email + ' ' + p.dept).toLowerCase().includes(q)));
+  const list = ov.people.filter(matches);
+  const depts = [...new Set(ov.people.map(p => p.dept).filter(Boolean))].sort();
+  const pickable = list.filter(p => p.active !== 'Left');
+  const toAdd = pickable.filter(p => p.active !== 'Yes'), toRemove = pickable.filter(p => p.active === 'Yes');
+  const n = inDrawList().length, total = ov.people.filter(p => p.active !== 'Left').length;
+  const fixCount = ov.people.filter(p => p.issues.length && p.active !== 'Left').length;
   const right = locked ? `<button class="btn b-berry b-sm" id="late">${ic('userplus')}Add a late joiner</button>` : `<button class="btn b-berry b-sm" id="openImp">${ic('userplus')}Add people</button>`;
-  $('#view').innerHTML = head('Employees', `${inDrawList().length} taking part${locked ? ' · the e-mails are out, so the list is locked' : ''}`, right) +
-  (S.importOpen && !locked ? importer() : '') +
-  (ov.people.length ? `<div class="tb"><input class="inp" id="q" placeholder="Search name, e-mail, department" value="${esc(S.q)}" style="flex:1;min-width:180px" aria-label="Search">
-    ${[['all', 'All'], ['flag', `Needs fixing (${flagged().length})`], ['out', 'Not taking part'], ['bounce', 'Bounced']].map(([k, l]) => `<button class="fchip ${S.filter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
-  <div class="etable"><div class="erow h"><div>Name</div><div>E-mail</div><div>Department</div><div>Status</div><div></div></div>
-  ${list.map(p => { const [c, l] = statusOf(p); return `<div class="erow ${p.active !== 'Yes' ? 'off' : ''}"><div class="nm0"><span class="av" style="background:${colorOf(p.email)}">${esc(ini(p.name))}</span><span>${esc(p.name) || '<i class="muted">No name</i>'}</span></div><div class="em">${esc(p.email)}</div><div class="dp">${esc(p.dept)}</div><div class="stc"><span class="chip ${c}">${l}</span></div><div class="act">${rowActions(p, locked)}</div>${p.issues.length ? `<div class="iss">${ic('alert')}${esc(p.issues.join(' · '))}</div>` : ''}</div>`; }).join('') || '<div class="empty-state">No one matches.</div>'}
-  </div>` : (S.importOpen ? '' : `<div class="card empty-state">${ic('users', 'lg')}<p><b>No one on the list yet</b></p><p>Paste names and e-mails from a spreadsheet, or upload the CSV template.</p><button class="btn b-berry" id="openImp2">${ic('userplus')}Add people</button></div>`));
+  const sub = locked ? `${n} in the roster · the e-mails are out, so the roster is locked` : `<b>${n} of ${total}</b> picked for the roster. Only the people you pick are in the draw and get an e-mail.`;
+  const chips = [['all', `All (${total})`], ['in', `In the roster (${n})`], ['out', 'Not picked'], ['flag', `Needs fixing (${fixCount})`]];
+  if (locked) chips.push(['bounce', 'Bounced']);
+  const rows = list.map(p => {
+    const [c, l] = statusOf(p);
+    const pick = !locked && p.active !== 'Left';
+    const box = pick ? `<input type="checkbox" class="rchk" data-pick="${esc(p.email)}" ${p.active === 'Yes' ? 'checked' : ''} aria-label="${esc(p.name || p.email)} is in the roster">` : '';
+    const iss = p.issues.length && p.active !== 'Left'
+      ? `<div class="iss ${p.active === 'Yes' ? '' : 'soft'}">${ic('alert')}${esc(p.issues.join(' · '))}${p.active === 'Yes' ? '' : ' · not picked, so it does not block the draw'}</div>` : '';
+    return `<div class="erow ${p.active !== 'Yes' ? 'off' : ''}"><div class="nm0">${box}<span class="av" style="background:${colorOf(p.email)}">${esc(ini(p.name))}</span><span>${esc(p.name) || '<i class="muted">No name</i>'}</span></div><div class="em">${esc(p.email)}</div><div class="dp">${esc(p.dept)}</div><div class="stc"><span class="chip ${c}">${l}</span></div><div class="act">${rowActions(p, locked)}</div>${iss}</div>`;
+  }).join('');
+  const table = `<div class="tb"><input class="inp" id="q" placeholder="Search name, e-mail, department" value="${esc(S.q)}" style="flex:1;min-width:180px" aria-label="Search">
+    ${depts.length > 1 ? `<select class="inp" id="dept" aria-label="Department"><option value="">All departments</option>${depts.map(d => `<option ${S.dept === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : ''}</div>
+  <div class="tb">${chips.map(([k, l]) => `<button class="fchip ${S.filter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+  ${!locked ? `<div class="rbar"><span>${list.length === ov.people.length ? 'Everyone shown' : `${list.length} shown`}</span><button class="btn b-pine b-sm" id="pickAll" ${toAdd.length ? '' : 'disabled'}>${ic('check')}Pick ${toAdd.length} shown</button><button class="btn b-line b-sm" id="dropAll" ${toRemove.length ? '' : 'disabled'}>${ic('x')}Remove ${toRemove.length} shown</button></div>` : ''}
+  <div class="etable"><div class="erow h"><div>${locked ? '' : 'Roster · '}Name</div><div>E-mail</div><div>Department</div><div>Status</div><div></div></div>${rows || '<div class="empty-state">No one matches.</div>'}</div>`;
+  const empty = `<div class="card empty-state">${ic('users', 'lg')}<p><b>No one on the list yet</b></p><p>Paste names and e-mails from a spreadsheet, or upload the CSV template.</p><button class="btn b-berry" id="openImp2">${ic('userplus')}Add people</button></div>`;
+  $('#view').innerHTML = head(locked ? 'Employees' : 'Employees and roster', sub, right) +
+    (S.importOpen && !locked ? importer() : '') + (ov.people.length ? table : (S.importOpen ? '' : empty));
   const oi = $('#openImp') || $('#openImp2'); if (oi) oi.onclick = () => { S.importOpen = true; render(); };
-  if ($('#openImp2')) $('#openImp2').onclick = () => { S.importOpen = true; render(); };
   const late = $('#late'); if (late) late.onclick = lateJoiner;
-  const qi = $('#q'); if (qi) qi.oninput = () => { S.q = qi.value; const pos = qi.selectionStart; vEmps(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
+  const qi = $('#q'); if (qi) qi.oninput = () => { S.q = qi.value; const pos = qi.selectionStart; vEmps(); const nq = $('#q'); nq.focus(); nq.setSelectionRange(pos, pos); };
+  const ds = $('#dept'); if (ds) ds.onchange = () => { S.dept = ds.value; vEmps(); };
   $$('[data-f]').forEach(b => b.onclick = () => { S.filter = b.dataset.f; vEmps(); });
-  $$('[data-tgl]').forEach(b => b.onchange = () => toggleActive(b.dataset.tgl, b.checked, b));
+  $$('[data-pick]').forEach(b => b.onchange = () => setRoster([b.dataset.pick], b.checked, () => { b.checked = !b.checked; }));
+  const pa = $('#pickAll'); if (pa) pa.onclick = () => setRoster(toAdd.map(p => p.email), true, null, pa);
+  const da = $('#dropAll'); if (da) da.onclick = () => setRoster(toRemove.map(p => p.email), false, null, da);
   $$('[data-fix]').forEach(b => b.onclick = () => fixEmail(b.dataset.fix));
   $$('[data-bounce]').forEach(b => b.onclick = () => act(() => api('hr.markBounced', { email: b.dataset.bounce }), b));
   $$('[data-leave]').forEach(b => b.onclick = () => leave(b.dataset.leave));
   if (S.importOpen && !locked) bindImporter();
 }
 function rowActions(p, locked) {
-  if (p.active === 'Left') return '';
-  if (!locked) return `<label class="tgl" title="Taking part"><input type="checkbox" data-tgl="${esc(p.email)}" ${p.active === 'Yes' ? 'checked' : ''} aria-label="${esc(p.name)} is taking part"><span></span></label>`;
-  if (!p.inDraw) return '';
+  if (p.active === 'Left' || !locked || !p.inDraw) return '';
   return `${p.bounced ? '' : `<button class="lnk" data-bounce="${esc(p.email)}">Mark bounced</button>`}<button class="lnk" data-fix="${esc(p.email)}">Fix e-mail</button><button class="lnk" data-leave="${esc(p.email)}">Leaves</button>`;
 }
-async function toggleActive(email, on, el) {
-  if (drawn() && !await confirmDlg('Clear the draw?', 'The draw has been run but no e-mails are out yet. Changing who takes part clears it, and you run it again.', 'Change and clear the draw')) { el.checked = !on; return; }
-  const r = await act(() => api('hr.setActive', { email, active: on }));
-  if (r?.drawCleared) toast('The draw was cleared. Run it again when the list is ready.', 'refresh');
+/** Put people in or out of the roster (one or many). Before the e-mails go out this clears an existing draw. */
+async function setRoster(emails, on, undo, btn) {
+  if (!emails.length) return;
+  if (drawn() && !await confirmDlg('Clear the draw?', 'The draw has been run but no e-mails are out yet. Changing the roster clears it, and you run it again.', 'Change and clear the draw')) { if (undo) undo(); return; }
+  const r = await act(() => api('hr.setRoster', { emails, active: on }), btn);
+  if (!r) { if (undo) undo(); return; }
+  if (emails.length > 1) toast(`${r.changed} ${on ? 'picked' : 'removed'}. ${r.inRoster} in the roster.`, on ? 'check' : 'x');
+  if (r.drawCleared) toast('The draw was cleared. Run it again when the roster is ready.', 'refresh');
 }
 
 /* importer */
@@ -156,6 +183,7 @@ function importer() {
     <textarea id="impTa" spellcheck="false" placeholder="Name,Email,Department&#10;Aarav Mehta,aarav.mehta@school.org,Finance">${esc(S.importText)}</textarea>
     <div class="drop" id="drop" tabindex="0" role="button">${ic('sheet')} Or drop the CSV file here, or click to choose it<input type="file" id="file" accept=".csv,text/csv,.txt" hidden></div>
     <div style="font-size:12px;margin:6px 0 0"><a href="/Secret-Santa_Employee_List_Template.csv" download>${ic('sheet')} Download the template</a> (Name, Email, Department)</div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0 0;cursor:pointer"><input type="checkbox" id="impIn" ${S.importIn ? 'checked' : ''}> Put them in the roster now (untick to pick later)</label>
     <div class="seg" role="radiogroup" aria-label="Import mode">${[['replace', 'Replace the list'], ['add', 'Add to the list']].map(([k, l]) => `<button role="radio" aria-checked="${S.importMode === k}" data-mode="${k}" class="${S.importMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
   </div><div><div class="chksum" id="impSum"></div><div class="chkl" id="impList"></div>
     <button class="btn b-berry" id="impSave" style="margin-top:10px;width:100%">${ic('check')}Save the list</button>
@@ -176,6 +204,7 @@ function bindImporter() {
     return { rows: r.rows, bad: r.bad };
   };
   ta.oninput = check; check();
+  $('#impIn').onchange = e => { S.importIn = e.target.checked; };
   $('#impClose').onclick = () => { S.importOpen = false; render(); };
   $$('[data-mode]').forEach(b => b.onclick = () => { S.importMode = b.dataset.mode; vEmps(); });
   const drop = $('#drop'), file = $('#file');
@@ -189,7 +218,7 @@ function bindImporter() {
     const { rows, bad } = check(); if (bad) return;
     if (S.importMode === 'replace' && S.ov.people.length && !await confirmDlg('Replace the whole list?', `The current ${S.ov.people.length} people are replaced by these ${rows.length}.${drawn() ? ' The draw is cleared too.' : ''}`, 'Replace')) return;
     if (S.importMode === 'add' && drawn() && !await confirmDlg('Clear the draw?', 'Adding people before the e-mails go out clears the draw, and you run it again.', 'Add and clear the draw')) return;
-    const r = await act(() => api('hr.saveEmployees', { rows: rows.map(({ name, email, dept }) => ({ name, email, dept })), mode: S.importMode }), e.currentTarget, 'Saving…');
+    const r = await act(() => api('hr.saveEmployees', { rows: rows.map(({ name, email, dept }) => ({ name, email, dept })), mode: S.importMode, inRoster: S.importIn }), e.currentTarget, 'Saving…');
     if (!r) return;
     if (!r.saved) { toast('The script found problems. Check the flagged rows.', 'alert'); return; }
     S.importOpen = false; S.importText = '';
@@ -202,7 +231,7 @@ function bindImporter() {
 function vDraw() {
   const n = inDrawList().length, fl = flagged().length, locked = sentOut();
   const can = n >= 3 && !fl && !locked;
-  const why = locked ? 'The e-mails are out. Use "Add a late joiner" or "Leaves" on Employees for changes.' : fl ? `${fl} row${fl === 1 ? '' : 's'} need fixing on Employees first.` : n < 3 ? 'Add at least 3 people.' : '';
+  const why = locked ? 'The e-mails are out. Use "Add a late joiner" or "Leaves" on Employees for changes.' : fl ? `${fl} row${fl === 1 ? '' : 's'} need fixing on Employees first.` : n < 3 ? 'Pick at least 3 people for the roster on Employees.' : '';
   $('#view').innerHTML = head('The draw', 'One closed loop: each person buys for the next, the last for the first.') +
   `<div class="g21"><div class="box" style="text-align:center;padding:22px">
     <div class="avgrid" id="ring" style="margin-bottom:16px">${inDrawList().map(p => `<div class="avc ${drawn() ? 'got' : ''}"><span class="av" style="background:${colorOf(p.email)}">${esc(ini(p.name))}<span class="env" style="background:var(--pine)">${ic('lock')}</span></span>${esc(p.name.split(' ')[0])}</div>`).join('')}</div>
