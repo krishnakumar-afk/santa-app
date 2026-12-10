@@ -1,9 +1,10 @@
-// Christmas touches for the employee page: falling snow and ice and Santa's sleigh flying across (the music is in music.js).
+// Christmas touches for every page: heavy falling snow and ice, Santa's sleigh flying across, Christmas trees and music (music.js).
 // Everything is drawn in code (no image or sound files). Nothing here can block a click: the layers ignore the pointer.
 // Browsers do not let a page play sound by itself, so the music starts on the person's first tap or key, and the
 // round button turns it off or on (the choice is remembered on that device).
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PAGE = location.pathname.startsWith('/hr') ? 'hr' : /^\/s(\/|\.html)/.test(location.pathname) ? 'emp' : 'home';
 
 /* ------------------------------------------------------------ snow and ice */
 function snow() {
@@ -14,10 +15,11 @@ function snow() {
   const cx = cv.getContext('2d');
   let W = 0, H = 0, dpr = 1;
   const flakes = [];
-  const N = reduced ? 25 : 70;
+  // heavy snow: more flakes on bigger screens, far fewer for people who asked for less motion
+  const N = reduced ? 40 : Math.round(Math.min(260, Math.max(120, innerWidth * innerHeight / 5500)));
   const make = (top) => ({
     x: Math.random() * W, y: top ? -10 - Math.random() * H * 0.3 : Math.random() * H,
-    r: 1.2 + Math.random() * 3.2, s: 0.35 + Math.random() * 1.1, w: Math.random() * Math.PI * 2,
+    r: 1.3 + Math.random() * 3.6, s: 0.55 + Math.random() * 1.6, w: Math.random() * Math.PI * 2,
     ice: Math.random() < 0.3, rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.02
   });
   function size() {
@@ -113,6 +115,107 @@ function sleigh() {
   setInterval(fly, 24000);
 }
 
+/* ------------------------------------------------------------ Christmas trees */
+const TREE = `<svg viewBox="0 0 120 160" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <rect x="52" y="128" width="16" height="22" rx="2" fill="#7a4a2a"/>
+  <path d="M60 14 20 70h18L12 104h22L4 136h112L86 104h22L82 70h18z" fill="#1f7a4d"/>
+  <path d="M60 14 40 42h40z M60 14 20 70h18l22-28z" fill="#2a9461" opacity=".55"/>
+  <path d="M30 66c18 8 42 8 60-4M22 100c26 10 54 10 78-6M14 132c32 10 64 10 92-6" stroke="#f4b740" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  <g class="lt">
+    <circle cx="44" cy="60" r="3.6" fill="#d23a5a"/><circle cx="74" cy="58" r="3.6" fill="#3b82c4"/>
+    <circle cx="34" cy="94" r="3.8" fill="#f4b740"/><circle cx="62" cy="98" r="3.8" fill="#d23a5a"/><circle cx="88" cy="90" r="3.8" fill="#fff"/>
+    <circle cx="24" cy="126" r="4" fill="#3b82c4"/><circle cx="52" cy="132" r="4" fill="#f4b740"/><circle cx="80" cy="130" r="4" fill="#d23a5a"/><circle cx="100" cy="122" r="4" fill="#fff"/>
+  </g>
+  <path d="M60 2l3.5 7.5 8 .9-6 5.4 1.7 8-7.2-4.2-7.2 4.2 1.7-8-6-5.4 8-.9z" fill="#f4b740" class="star"/>
+  <rect x="28" y="140" width="18" height="14" rx="2" fill="#d23a5a"/><path d="M37 140v14M28 147h18" stroke="#f4b740" stroke-width="2.5"/>
+  <rect x="74" y="142" width="16" height="12" rx="2" fill="#3b82c4"/><path d="M82 142v12" stroke="#fff" stroke-width="2.5"/>
+</svg>`;
+const SNOWMAN = `<svg viewBox="0 0 90 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <ellipse cx="45" cy="114" rx="40" ry="6" fill="#fff" opacity=".9"/>
+  <circle cx="45" cy="88" r="27" fill="#fff" stroke="#cfe3f3" stroke-width="2"/>
+  <circle cx="45" cy="48" r="19" fill="#fff" stroke="#cfe3f3" stroke-width="2"/>
+  <circle cx="45" cy="80" r="2.4" fill="#1d2731"/><circle cx="45" cy="92" r="2.4" fill="#1d2731"/><circle cx="45" cy="104" r="2.4" fill="#1d2731"/>
+  <circle cx="39" cy="44" r="2" fill="#1d2731"/><circle cx="51" cy="44" r="2" fill="#1d2731"/>
+  <path d="M45 49l12 3-12 2z" fill="#f08a24"/>
+  <path d="M38 55c4 3 10 3 14 0" stroke="#1d2731" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <path d="M26 64c8 5 30 5 38 0v7c-8 4-30 4-38 0z" fill="#d23a5a"/><path d="M58 66l4 18h-7l-2-16z" fill="#d23a5a"/>
+  <path d="M28 30h34v4H28z" fill="#1d2731"/><rect x="33" y="10" width="24" height="21" rx="2" fill="#1d2731"/><rect x="33" y="24" width="24" height="4" fill="#d23a5a"/>
+  <path d="M20 80 4 66M70 80l16-14" stroke="#7a4a2a" stroke-width="3" stroke-linecap="round"/>
+</svg>`;
+
+/** Where the trees go, for this page and screen width: [side, distance from that side, width, distance from the bottom]. */
+function treeSpots(W) {
+  if (PAGE === 'home') {
+    return W >= 700
+      ? [['l', 6, 140, 0], ['l', 132, 92, 0], ['l', 212, 62, 0], ['r', 66, 140, 0], ['r', 192, 92, 0], ['r', 272, 62, 0]]
+      : [['l', 4, 74, 0], ['l', 66, 50, 0], ['r', 62, 74, 0], ['r', 124, 50, 0]];
+  }
+  if (PAGE === 'emp') {
+    if (W < 520) return [['l', 4, 50, 58], ['l', 48, 36, 58]]; // above the tabs, clear of the music button
+    const gutter = (W - 480) / 2;
+    if (gutter < 90) return [];
+    const big = Math.min(160, gutter - 24), small = Math.round(big * 0.62), out = [];
+    const near = gutter - big - 12;
+    out.push(['l', near, big, 0], ['r', near, big, 0]);
+    if (near - small + 10 > 4) out.push(['l', near - small + 10, small, 0], ['r', near - small + 10, small, 0]);
+    return out;
+  }
+  // HR dashboard: in the side menu's empty space on a computer; beside the music button on a phone
+  if (W > 860) return [['l', 14, 92, 66], ['l', 104, 64, 66], ['r', 70, 96, 0]];
+  if (W > 700) return [['r', 70, 90, 0], ['r', 156, 60, 0]];
+  return [['r', 64, 52, 64], ['r', 114, 38, 64]];
+}
+function trees() {
+  let shown = '';
+  const draw = () => {
+    const spots = treeSpots(innerWidth), key = JSON.stringify(spots);
+    if (key === shown) return;
+    shown = key;
+    document.querySelectorAll('.xmas-tree,.xmas-snowman').forEach(el => el.remove());
+    spots.forEach(([side, off, w, bottom], i) => {
+      const el = document.createElement('div');
+      el.className = 'xmas-tree';
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText = `${side === 'l' ? 'left' : 'right'}:${Math.round(off)}px;width:${Math.round(w)}px;bottom:calc(${bottom}px + ${bottom ? 'env(safe-area-inset-bottom)' : '0px'});--d:${(i % 3) * 0.4}s`;
+      el.innerHTML = TREE;
+      document.body.appendChild(el);
+    });
+    if (PAGE === 'home') {
+      const sm = document.createElement('div');
+      sm.className = 'xmas-snowman';
+      sm.setAttribute('aria-hidden', 'true');
+      sm.innerHTML = SNOWMAN;
+      document.body.appendChild(sm);
+    }
+  };
+  draw();
+  addEventListener('resize', draw);
+}
+
+/* ------------------------------------------------------------ a string of coloured lights along the top */
+function lights() {
+  const el = document.createElement('div');
+  el.className = 'xmas-lights';
+  el.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(el);
+  const COLORS = ['#d23a5a', '#f4b740', '#1f9d5b', '#3b82c4', '#c26bff'];
+  const draw = () => {
+    const W = innerWidth, gap = W < 520 ? 34 : 44, n = Math.ceil(W / gap) + 1;
+    let wire = 'M0 2', bulbs = '';
+    for (let i = 0; i < n; i++) {
+      const x = i * gap, mid = x + gap / 2;
+      wire += ` Q${mid} 14 ${x + gap} 2`;
+      const c = COLORS[i % COLORS.length];
+      bulbs += `<g class="bulb" style="--d:${(i % 4) * 0.35}s"><rect x="${mid - 2.5}" y="9" width="5" height="4" rx="1" fill="#4b5563"/><ellipse cx="${mid}" cy="17.5" rx="4" ry="6" fill="${c}"/></g>`;
+    }
+    el.innerHTML = `<svg width="${W}" height="26" viewBox="0 0 ${W} 26" xmlns="http://www.w3.org/2000/svg"><path d="${wire}" stroke="#2f3b46" stroke-width="1.6" fill="none"/>${bulbs}</svg>`;
+  };
+  draw();
+  addEventListener('resize', draw);
+}
+
 import './music.js';
+lights();
 snow();
+trees();
 sleigh();

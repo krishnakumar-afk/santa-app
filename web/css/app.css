@@ -173,3 +173,29 @@ body:has(.epage.chatting) .xmas-music{bottom:calc(150px + env(safe-area-inset-bo
 .pk-tag{flex:none;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;background:#f1ece4;color:var(--muted)}
 .pk-tag.ok{background:var(--pine-soft);color:var(--pine-d)}
 .pk-tag.bad{background:var(--berry-soft);color:var(--berry-d)}
+
+/* Christmas trees, snowman, lights and the now-playing label (js/festive.js, js/music.js): decoration only, never in the way of a click */
+.xmas-tree,.xmas-snowman{position:fixed;bottom:0;z-index:29;pointer-events:none;filter:drop-shadow(0 6px 10px rgba(14,34,51,.25))}
+.xmas-tree svg,.xmas-snowman svg{display:block;width:100%;height:auto}
+.xmas-tree .lt circle{animation:xmas-tw 1.6s ease-in-out infinite;animation-delay:var(--d,0s)}
+.xmas-tree .lt circle:nth-child(2n){animation-delay:calc(var(--d,0s) + .5s)}.xmas-tree .lt circle:nth-child(3n){animation-delay:calc(var(--d,0s) + 1s)}
+.xmas-tree .star{transform-origin:60px 13px;animation:xmas-star 2.4s ease-in-out infinite}
+@keyframes xmas-tw{50%{opacity:.35}}
+@keyframes xmas-star{50%{transform:scale(1.15);filter:drop-shadow(0 0 4px #f4b740)}}
+.xmas-snowman{left:calc(50% - 40px);width:80px;animation:xmas-sway 4s ease-in-out infinite;transform-origin:50% 100%}
+@keyframes xmas-sway{50%{transform:rotate(3deg)}}
+@media(max-width:519px){.xmas-snowman{width:56px;left:calc(50% - 28px)}}
+.xmas-lights{position:fixed;top:0;left:0;right:0;height:26px;z-index:33;pointer-events:none;overflow:hidden}
+.xmas-lights svg{display:block}
+.xmas-lights .bulb{animation:xmas-bulb 1.4s ease-in-out infinite;animation-delay:var(--d,0s)}
+@keyframes xmas-bulb{50%{opacity:.4}}
+.xmas-now{position:fixed;right:66px;bottom:calc(80px + env(safe-area-inset-bottom));z-index:32;pointer-events:none;background:var(--night);color:#fff;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;box-shadow:0 4px 14px rgba(14,34,51,.25);opacity:0;transform:translateY(6px);transition:opacity .3s,transform .3s;white-space:nowrap;max-width:calc(100vw - 90px);overflow:hidden;text-overflow:ellipsis}
+.xmas-now.show{opacity:1;transform:none}
+@media(max-width:900px){body:not(.emp) .xmas-now{bottom:calc(84px + env(safe-area-inset-bottom))}}
+@media(min-width:520px){body.emp .xmas-now{right:calc(50% - 226px + 52px)}}
+body:has(.epage.chatting) .xmas-now{bottom:calc(156px + env(safe-area-inset-bottom))}
+.xmas-music .eq{display:flex;gap:2.5px;align-items:flex-end;height:18px}
+.xmas-music .eq i{display:block;width:3.5px;height:100%;background:currentColor;border-radius:2px;transform-origin:50% 100%;animation:xmas-eq .9s ease-in-out infinite}
+.xmas-music .eq i:nth-child(2){animation-delay:.2s}.xmas-music .eq i:nth-child(3){animation-delay:.45s}.xmas-music .eq i:nth-child(4){animation-delay:.1s}
+@keyframes xmas-eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+@media(prefers-reduced-motion:reduce){.xmas-tree .lt circle,.xmas-tree .star,.xmas-snowman,.xmas-lights .bulb{animation:none}}
