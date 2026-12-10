@@ -649,14 +649,14 @@ function hrDraw_() {
     if (issues.some(function (x) { return x.length; })) throw err_('invalid', 'Fix the flagged people in the roster first.');
     if (people.length < 3) throw err_('invalid', 'Pick at least 3 people for the roster.');
     fillPasswords_();
-    var order = shuffle_(people), n = order.length;
+    var order = orderByDept_(people), n = order.length;
     var rows = [], status = [];
     for (var i = 0; i < n; i++) {
       var g = order[i], t = order[(i + 1) % n], code = linkCode_();
       rows.push([code, hid_(g.email), hid_(t.email), enc_(g.email), enc_(t.email)]);
       status.push([g.email, code, '', '', '', '0', '', '0', '0']);
     }
-    verifyLoop_(rows, people);
+    verifyLoop_(rows, people, true);
     writeTab_('Draw', rows);
     writeTab_('Status', status);
     writeTab_('Gifts', []);
@@ -666,12 +666,46 @@ function hrDraw_() {
     return { drawn: n };
   });
 }
-/** Re-check the saved pairs: one closed loop through everyone, nobody gets themselves. */
-function verifyLoop_(rows, people) {
-  var next = {}, n = rows.length;
+/** Which group a person counts in for the department rule. A blank department is a group of its own (one person). */
+function deptKey_(p) { var d = lc_(p.dept).replace(/\s+/g, ' '); return d ? 'd:' + d : 'p:' + lc_(p.email); }
+/**
+ * Order the people into a loop (each buys for the next, the last for the first) where nobody buys for someone
+ * in their own department. Possible only if no department has more than half of everyone; otherwise HR is told.
+ */
+function orderByDept_(people) {
+  var n = people.length, size = {}, names = {};
+  people.forEach(function (p) { var k = deptKey_(p); size[k] = (size[k] || 0) + 1; names[k] = String(p.dept || '').trim(); });
+  Object.keys(size).forEach(function (k) {
+    if (size[k] * 2 > n) throw err_('invalid', 'Too many people from ' + (names[k] || 'one department') + ' (' + size[k] + ' of ' + n + '): nobody may buy for their own department, so at most half may be from one department. Pick more people from other departments.');
+  });
+  for (var attempt = 0; attempt < 500; attempt++) {
+    var left = {};
+    shuffle_(people).forEach(function (p) { var k = deptKey_(p); (left[k] = left[k] || []).push(p); });
+    var seq = [], prev = '', first = '', ok = true;
+    for (var step = 0; step < n; step++) {
+      var rem = n - step, keys = Object.keys(left).filter(function (k) { return left[k].length && k !== prev; });
+      if (!keys.length) { ok = false; break; }
+      // a department that fills half of what is left must go now, or it can no longer be kept apart
+      var must = keys.filter(function (k) { return left[k].length * 2 >= rem; });
+      var pool = must.length ? must : keys, total = 0, pick = pool[0];
+      pool.forEach(function (k) { total += left[k].length; });
+      var r = randInt_(total);
+      for (var i = 0; i < pool.length; i++) { r -= left[pool[i]].length; if (r < 0) { pick = pool[i]; break; } }
+      seq.push(left[pick].pop());
+      prev = pick; if (!step) first = pick;
+    }
+    if (ok && (n < 2 || prev !== first)) return seq;
+  }
+  throw err_('invalid', 'Could not keep departments apart. Pick more people from other departments and try again.');
+}
+/** Re-check the saved pairs: one closed loop through everyone, nobody gets themselves (nor, for a new draw, their own department). */
+function verifyLoop_(rows, people, sameDeptCheck) {
+  var next = {}, n = rows.length, keyOf = {};
+  if (people) people.forEach(function (p) { keyOf[lc_(p.email)] = deptKey_(p); });
   rows.forEach(function (r) {
     var g = dec_(r[3]), t = dec_(r[4]);
     if (g === t) throw err_('server', 'Draw check failed (self).');
+    if (sameDeptCheck && keyOf[g] === keyOf[t]) throw err_('server', 'Draw check failed (same department).');
     if (next[g]) throw err_('server', 'Draw check failed (giver twice).');
     next[g] = t;
   });
@@ -766,7 +800,11 @@ function hrAddLate_(email, d) {
     if (had) { p.name = p.name || had.name; p.dept = p.dept || had.dept; p.code = p.code || had.code; emps = emps.filter(function (e) { return e !== had; }); }
     var issues = checkRows_(emps.concat([p])).pop();
     if (issues.length) throw err_('invalid', issues.join(', '));
-    var dr = drawRows_(), k = randInt_(dr.length), row = dr[k];
+    // slot the newcomer between two people from other departments, if there is such a place
+    var dr = drawRows_(), keyOf = {}, pk = deptKey_(p), fits = [];
+    emps.forEach(function (e) { keyOf[e.email] = deptKey_(e); });
+    dr.forEach(function (r, i) { if (keyOf[dec_(r[3])] !== pk && keyOf[dec_(r[4])] !== pk) fits.push(i); });
+    var k = fits.length ? fits[randInt_(fits.length)] : randInt_(dr.length), row = dr[k];
     var santa = dec_(row[3]), oldGiftee = dec_(row[4]);
     // santa -> newcomer -> oldGiftee
     row[2] = hid_(p.email); row[4] = enc_(p.email);

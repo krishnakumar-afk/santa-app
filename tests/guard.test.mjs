@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createGas } from '../dev/gas.mjs';
 
 const HR = 'hr@demo.test', DEV = 'dev@demo.test';
-const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: i % 2 ? 'Sales' : 'Finance', code: `E${1001 + i}` }));
+const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: ['Finance', 'Sales', 'IT'][i % 3], code: `E${1001 + i}` }));
 
 function fresh(n = 6) {
   const g = createGas({ developer: DEV });
@@ -28,6 +28,7 @@ function assertOneLoop(m, n) {
   do { cur = m[cur]; steps++; } while (cur !== keys[0] && steps <= n);
   assert.equal(steps, n, 'a single closed loop');
 }
+const deptOf = email => people(40).find(p => p.email === email)?.dept;
 const codeOf = (g, email) => g.tab('Status').find(r => r[0] === email)[1];
 const santaOf = (m, email) => Object.keys(m).find(k => m[k] === email);
 
@@ -81,6 +82,53 @@ test('the draw needs 3 people and makes one closed loop', () => {
       assertOneLoop(pairs(h), n);
     }
   }
+});
+
+test('nobody buys for someone in their own department', () => {
+  for (const n of [3, 4, 5, 6, 8, 13]) {
+    for (let k = 0; k < 40; k++) {
+      const h = fresh(n);
+      h.call('hr.draw', HR);
+      const m = pairs(h);
+      assertOneLoop(m, n);
+      for (const g of Object.keys(m)) assert.notEqual(deptOf(g), deptOf(m[g]), `${g} and ${m[g]} share a department`);
+    }
+  }
+  // tight case: two departments of equal size must alternate
+  for (let k = 0; k < 40; k++) {
+    const h = fresh(0);
+    const rows = Array.from({ length: 6 }, (_, i) => ({ name: `Q ${i}`, email: `q${i}@demo.test`, dept: i < 3 ? 'Admin' : 'Sports', code: `Q${i}` }));
+    h.call('hr.saveEmployees', HR, { rows });
+    h.call('hr.draw', HR);
+    const m = pairs(h), d = e => rows.find(r => r.email === e).dept;
+    for (const g of Object.keys(m)) assert.notEqual(d(g), d(m[g]));
+  }
+  // blank department: those people count on their own, so the draw still works
+  const b = fresh(0);
+  b.call('hr.saveEmployees', HR, { rows: Array.from({ length: 4 }, (_, i) => ({ name: `B ${i}`, email: `b${i}@demo.test`, dept: '', code: `B${i}` })) });
+  assert.equal(b.call('hr.draw', HR).drawn, 4);
+});
+
+test('a late joiner is placed between people from other departments', () => {
+  for (let k = 0; k < 30; k++) {
+    const g = fresh(6); g.call('hr.draw', HR);
+    const l = g.call('hr.sendList', HR, {}); g.call('hr.markSent', HR, { sent: l.recipients.map(r => r.email) });
+    assert.equal(g.call('hr.addLate', HR, { name: 'Late F', email: 'latef@demo.test', dept: 'Finance', code: 'LF1' }).email, 'latef@demo.test');
+    const m = pairs(g), d = e => e === 'latef@demo.test' ? 'Finance' : deptOf(e);
+    assertOneLoop(m, 7);
+    assert.notEqual(d(m['latef@demo.test']), 'Finance');
+    assert.notEqual(d(santaOf(m, 'latef@demo.test')), 'Finance');
+  }
+});
+
+test('the draw refuses when one department is more than half', () => {
+  const g = fresh(0);
+  const rows = Array.from({ length: 5 }, (_, i) => ({ name: `R ${i}`, email: `r${i}@demo.test`, dept: i < 3 ? 'Academics' : 'IT', code: `R${i}` }));
+  g.call('hr.saveEmployees', HR, { rows });
+  const r = g.call('hr.draw', HR);
+  assert.equal(r.code, 'invalid');
+  assert.match(r.message, /Academics \(3 of 5\)/);
+  assert.equal(g.tab('Draw').length, 0);
 });
 
 test('the sheet never shows a pair in plain text', () => {

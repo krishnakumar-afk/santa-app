@@ -5,7 +5,7 @@ import { createGas } from '../dev/gas.mjs';
 import { runSend } from '../api/_relay.js';
 
 const HR = 'hr@demo.test', DEV = 'dev@demo.test';
-const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: 'Sales', code: `E${1001 + i}` }));
+const people = n => Array.from({ length: n }, (_, i) => ({ name: `Person ${i + 1}`, email: `p${i + 1}@demo.test`, dept: ['Finance', 'Sales', 'IT'][i % 3], code: `E${1001 + i}` }));
 const ACCOUNT = { host: 'smtp.gmail.com', port: '587', security: 'starttls', user: 'hr.sender@demo.test', pass: 'abcd efgh ijkl mnop', fromName: 'HR Team' };
 
 function drawn(n = 5) {
