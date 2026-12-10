@@ -62,7 +62,7 @@ export function createGas({ developer = 'dev@demo.test', timeZone = 'Asia/Kolkat
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
     Utilities,
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.get(k) ?? null, setProperty: (k, v) => props.set(k, String(v)) }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v) }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: k => cache.delete(k) }) },
     LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => developer }), getScriptTimeZone: () => timeZone },
     MailApp: { sendEmail: o => outbox.push({ via: 'script', at: new Date().toISOString(), ...o }) },

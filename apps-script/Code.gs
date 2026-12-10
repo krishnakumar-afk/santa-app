@@ -317,6 +317,21 @@ function setHrPasswords() {
   console.log(msg); return msg;
 }
 /** Run from the script editor if HR forgot the password: sends every HR account a new one. */
+/**
+ * Run from the script editor when HR cannot log in. Shows, for each HR account, whether it has a
+ * password and when it was set, and lifts any 15-minute lock from wrong tries. Shows no password.
+ */
+function checkHrAccounts() {
+  var all = hrPasswords_(), list = hrList_(), c = CacheService.getScriptCache(), lines = [];
+  if (!list.length) lines.push('No HR accounts: put the e-mail in the Settings tab, row "HR accounts".');
+  list.forEach(function (em) {
+    var k = failKey_('hr:' + em), fails = Number(c.get(k) || 0);
+    c.remove(k);
+    lines.push(em + ': ' + (all[em] ? 'password set ' + all[em].at + ' (use the newest "your HR password" e-mail)' : 'NO password yet, run setHrPasswords') +
+      (fails ? '; ' + fails + ' wrong tries, lock lifted' : ''));
+  });
+  var msg = lines.join('\n'); console.log(msg); return msg;
+}
 function resetHrPasswords() {
   var all = hrPasswords_(), vers = {};
   hrList_().forEach(function (em) { if (all[em]) { vers[em] = all[em].v || 0; delete all[em]; } });
@@ -329,7 +344,7 @@ function resetHrPasswords() {
 }
 
 function loginHr_(d) {
-  var em = lc_(d.email), pw = String(d.password || '');
+  var em = lc_(d.email), pw = String(d.password || '').trim(); // a copied password often brings a space
   checkFails_('hr:' + em);
   if (!em || !pw || hrList_().indexOf(em) < 0 || !hrPasswordOk_(em, pw)) {
     addFail_('hr:' + em);
@@ -357,8 +372,8 @@ function loginEmp_(d) {
 }
 /** HR changes their own password. Old sessions end; a new one is returned. */
 function hrChangePassword_(email, d) {
-  if (!hrPasswordOk_(email, String(d.current || ''))) throw err_('invalid', 'The current password is not right.');
-  var nw = String(d.next || '');
+  if (!hrPasswordOk_(email, String(d.current || '').trim())) throw err_('invalid', 'The current password is not right.');
+  var nw = String(d.next || '').trim();
   if (nw.length < 8) throw err_('invalid', 'Use at least 8 characters.');
   setHrPassword_(email, nw);
   return session_('hr', email);

@@ -348,3 +348,16 @@ test('roster: HR picks who is in; blank Active means not picked', () => {
   h.call('hr.saveEmployees', HR, { rows: people(5), inRoster: false });
   assert.equal(h.call('hr.overview', HR).people.filter(p => p.active === 'Yes').length, 0);
 });
+
+test('HR log-in forgives spaces around a copied password; checkHrAccounts reports and unlocks', () => {
+  const g = fresh(0);
+  g.ctx.setHrPassword_(HR, 'aK7pQ3xM9tRb');
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: ' aK7pQ3xM9tRb \n' } }).ok, true);
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'ak7pq3xm9trb' } }).code, 'signin', 'still case-sensitive');
+  for (let i = 0; i < 5; i++) g.doPost({ action: 'login.hr', data: { email: HR, password: 'x' + i } });
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'aK7pQ3xM9tRb' } }).code, 'limit');
+  const msg = g.ctx.checkHrAccounts();
+  assert.match(msg, /password set/); assert.match(msg, /lock lifted/);
+  assert.ok(!msg.includes('aK7pQ3xM9tRb'), 'never shows the password');
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'aK7pQ3xM9tRb' } }).ok, true);
+});

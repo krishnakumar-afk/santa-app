@@ -113,7 +113,7 @@ export function hrLogin(host) {
     note: `${ic('key')} Forgot it? Ask the developer to send a new one.`,
     devHint: '<b>hr@demo.test</b> with password <b>santa-hr-demo</b>.'
   });
-  return onLogin(f, err, 'login.hr', v => ({ email: v.email.trim(), password: v.password }));
+  return onLogin(f, err, 'login.hr', v => ({ email: v.email.trim(), password: v.password.trim() }));
 }
 /** The employee log-in card for one link. */
 export function empLogin(host, link) {
