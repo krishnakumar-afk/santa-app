@@ -466,7 +466,7 @@ function linkCode_() {
 var EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[a-z]{2,}$/i;
 /** Same checks as the dashboard (web/js/validate.js). Returns issues per row. */
 function checkRows_(rows) {
-  var seen = {}, seenCode = {}, dev = lc_(prop_('DEVELOPER'));
+  var seen = {}, seenCode = {};
   return rows.map(function (r) {
     var issues = [], em = lc_(r.email);
     if (!String(r.name || '').trim()) issues.push('Name is blank');
@@ -474,7 +474,6 @@ function checkRows_(rows) {
     else if (!EMAIL_RE.test(em)) issues.push('Not a valid e-mail');
     else if (seen[em]) issues.push('Same e-mail as another row');
     else seen[em] = 1;
-    if (em && em === dev) issues.push('The developer is organiser only, not in the draw');
     var code = lc_(r.code);
     if (!code) { /* optional */ }
     else if (seenCode[code]) issues.push('Same employee code as another row');
@@ -726,7 +725,6 @@ function hrFixEmail_(email, d) {
     if (!EMAIL_RE.test(to)) throw err_('invalid', 'Not a valid e-mail.');
     var emps = employees_();
     if (emps.some(function (e) { return e.email === to; })) throw err_('invalid', 'That e-mail is already on the list.');
-    if (to === lc_(prop_('DEVELOPER'))) throw err_('invalid', 'The developer is organiser only, not in the draw.');
     var hit = emps.filter(function (e) { return e.email === from; })[0];
     if (!hit) throw err_('not_found', 'No such person.');
     hit.email = to; writeEmployees_(emps);

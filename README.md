@@ -73,7 +73,7 @@ Make a copy of the sheet (**File > Make a copy**). In the copy, clear every tab 
 |---|---|---|
 | HR | The list with Employee Codes, checks, status per person, counts (opened, revealed, gifts ready, wish lists), reported messages without the sender | Who buys for whom, the name behind any link, the sheet |
 | Employee | Their own person and that person's wish list, their own chat threads, their own Santa on gift day | Anyone else's pair; another person's link does not open with their code |
-| Developer | Everything technical (sheet, script, keys, the SMTP account, Google's log of script runs) | No screen lists the pairs. Reading one would take deliberate decrypting. The developer is organiser only and cannot be on the list. |
+| Developer | Everything technical (sheet, script, keys, the SMTP account, Google's log of script runs) | No screen lists the pairs. Reading one would take deliberate decrypting. The developer may take part like anyone else, trusting themself not to decrypt the Draw tab. |
 
 ## Limits worth knowing
 - **Bounces**: an address the mail server refuses straight away is marked *Bounced* automatically. A bounce that arrives later in the sending account's inbox has to be marked by HR (Employees > *Mark bounced*), then *Fix e-mail* resends.

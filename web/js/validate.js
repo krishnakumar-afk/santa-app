@@ -32,10 +32,10 @@ export function parseList(text) {
 }
 
 /**
- * Flag blank names, bad e-mails, duplicate e-mails (also against `existing`), and the organiser.
+ * Flag blank names, bad e-mails and duplicate e-mails or codes (also against `existing`).
  * Returns rows with an `issues` array, plus counts.
  */
-export function checkList(rows, { existing = [], existingCodes = [], organiser = '' } = {}) {
+export function checkList(rows, { existing = [], existingCodes = [] } = {}) {
   const seen = new Map(existing.map(e => [String(e).toLowerCase(), 'already on the list']));
   const codes = new Map(existingCodes.map(c => [String(c).toLowerCase(), 'already on the list']));
   const out = rows.map(r => {
@@ -45,7 +45,6 @@ export function checkList(rows, { existing = [], existingCodes = [], organiser =
     else if (!EMAIL_RE.test(r.email)) issues.push('Not a valid e-mail');
     else if (seen.has(r.email)) issues.push(seen.get(r.email) === 'already on the list' ? 'Already on the list' : 'Same e-mail as line ' + seen.get(r.email));
     else seen.set(r.email, r.line);
-    if (organiser && r.email === organiser.toLowerCase()) issues.push('The developer is organiser only, not in the draw');
     const code = String(r.code || '').trim().toLowerCase();
     if (!code) { /* optional */ }
     else if (codes.has(code)) issues.push(codes.get(code) === 'already on the list' ? 'Employee Code already on the list' : 'Same Employee Code as line ' + codes.get(code));

@@ -66,9 +66,8 @@ test('the list is checked before saving', () => {
     { name: '', email: 'a@demo.test', code: 'A1' }, { name: 'B', email: 'b@demo', code: 'B1' }, { name: 'C', email: 'c@demo.test', code: 'C1' },
     { name: 'C2', email: 'C@demo.test', code: 'C2' }, { name: 'Dev', email: DEV, code: 'D1' }, { name: 'E', email: 'e@demo.test' }, { name: 'F', email: 'f@demo.test', code: 'c1' }] });
   assert.equal(r.saved, false);
-  assert.deepEqual(r.bad.map(b => b.row), [1, 2, 4, 5, 7], 'a blank Employee code is fine');
-  assert.match(r.bad[3].issues[0], /organiser only/);
-  assert.match(r.bad[4].issues[0], /Same employee code/);
+  assert.deepEqual(r.bad.map(b => b.row), [1, 2, 4, 7], 'a blank Employee code is fine; the developer may play');
+  assert.match(r.bad[3].issues[0], /Same employee code/);
   assert.equal(g.tab('Employees').length, 0, 'nothing saved');
 });
 
