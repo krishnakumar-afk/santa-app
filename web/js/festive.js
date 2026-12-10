@@ -178,38 +178,49 @@ const SNOWMAN = `<svg viewBox="0 0 90 120" xmlns="http://www.w3.org/2000/svg" ar
 </svg>`;
 
 /** Where the trees go, for this page and screen width: [side, distance from that side, width, distance from the bottom]. */
+/** A row of trees from `from` to `to` px off one side, sizes taken in turn, each tree overlapping the last a little. */
+function row(side, from, to, sizes, bottom = 0) {
+  const out = [];
+  for (let x = from, i = 0; ; i++) {
+    const w = sizes[i % sizes.length];
+    if (x + w > to) break;
+    out.push([side, x, w, bottom]);
+    x += Math.round(w * 0.72);
+  }
+  return out;
+}
+/** Where the trees go, for this page and screen width: [side, distance from that side, width, distance from the bottom]. */
 function treeSpots(W) {
   if (PAGE === 'home') {
+    // a forest along the bottom on both sides, leaving the middle for the snowman
+    const mid = W / 2 - (W >= 700 ? 60 : 34);
     return W >= 700
-      ? [['l', 6, 140, 0], ['l', 132, 92, 0], ['l', 212, 62, 0], ['r', 66, 140, 0], ['r', 192, 92, 0], ['r', 272, 62, 0]]
-      : [['l', 4, 74, 0], ['l', 66, 50, 0], ['r', 62, 74, 0], ['r', 124, 50, 0]];
+      ? [...row('l', 6, mid, [140, 84, 112, 64, 124, 76]), ...row('r', 66, mid, [140, 84, 112, 64, 124, 76])]
+      : [...row('l', 4, mid, [70, 46, 58]), ...row('r', 62, mid, [70, 46, 58])];
   }
   if (PAGE === 'emp') {
-    if (W < 520) return [['l', 4, 50, 58], ['l', 48, 36, 58]]; // above the tabs, clear of the music button
+    if (W < 520) return [['l', 4, 52, 58], ['l', 44, 36, 58], ['l', 72, 44, 58]]; // above the tabs, clear of the music button
     const gutter = (W - 480) / 2;
-    if (gutter < 90) return [];
-    const big = Math.min(160, gutter - 24), small = Math.round(big * 0.62), out = [];
-    const near = gutter - big - 12;
-    out.push(['l', near, big, 0], ['r', near, big, 0]);
-    if (near - small + 10 > 4) out.push(['l', near - small + 10, small, 0], ['r', near - small + 10, small, 0]);
-    return out;
+    if (gutter < 90) return gutter >= 34 ? [['l', 4, gutter - 8, 0], ['r', 4, gutter - 8, 0]] : [['l', 4, 52, 58], ['l', 44, 36, 58], ['l', 72, 44, 58]];
+    const base = Math.min(150, Math.round(gutter * 0.6)), sizes = [Math.round(base * 0.62), Math.round(base * 0.85), base];
+    return [...row('l', 6, gutter - 10, sizes), ...row('r', 6, gutter - 10, sizes)];
   }
   // HR dashboard: in the side menu's empty space on a computer; beside the music button on a phone
   if (W > 860) {
-    const out = [['r', 70, 96, 0]];
+    const out = [['r', 70, 96, 0], ['r', 150, 64, 0], ['r', 196, 80, 0]];
     const me = document.querySelector('.shell .side .me'), items = document.querySelectorAll('.shell .side .nv');
     if (me && items.length) {
       const top = items[items.length - 1].getBoundingClientRect().bottom + 12, bottomEdge = me.getBoundingClientRect().top - 14;
       const room = bottomEdge - top, big = Math.min(92, Math.floor(room * 0.75)); // a tree is 4/3 as tall as it is wide
       if (big >= 44) {
         const lift = Math.max(0, Math.round(innerHeight - bottomEdge));
-        out.push(['l', 14, big, lift], ['l', 14 + big - 6, Math.round(big * 0.7), lift]);
+        out.push(...row('l', 10, 214, [big, Math.round(big * 0.7), Math.round(big * 0.55)], lift));
       }
     }
     return out;
   }
-  if (W > 700) return [['r', 70, 90, 0], ['r', 156, 60, 0]];
-  return [['r', 64, 52, 64], ['r', 114, 38, 64]];
+  if (W > 700) return [['r', 70, 90, 0], ['r', 150, 60, 0], ['r', 196, 74, 0]];
+  return [['r', 64, 52, 64], ['r', 106, 38, 64], ['r', 134, 46, 64]];
 }
 function trees() {
   let shown = '';
