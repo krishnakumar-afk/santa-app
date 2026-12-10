@@ -66,10 +66,9 @@ test('the list is checked before saving', () => {
     { name: '', email: 'a@demo.test', code: 'A1' }, { name: 'B', email: 'b@demo', code: 'B1' }, { name: 'C', email: 'c@demo.test', code: 'C1' },
     { name: 'C2', email: 'C@demo.test', code: 'C2' }, { name: 'Dev', email: DEV, code: 'D1' }, { name: 'E', email: 'e@demo.test' }, { name: 'F', email: 'f@demo.test', code: 'c1' }] });
   assert.equal(r.saved, false);
-  assert.deepEqual(r.bad.map(b => b.row), [1, 2, 4, 5, 6, 7]);
+  assert.deepEqual(r.bad.map(b => b.row), [1, 2, 4, 5, 7], 'a blank Employee code is fine');
   assert.match(r.bad[3].issues[0], /organiser only/);
-  assert.match(r.bad[4].issues[0], /Employee code is blank/);
-  assert.match(r.bad[5].issues[0], /Same employee code/);
+  assert.match(r.bad[4].issues[0], /Same employee code/);
   assert.equal(g.tab('Employees').length, 0, 'nothing saved');
 });
 
@@ -288,21 +287,28 @@ test('HR logs in with e-mail and password; wrong tries are limited', () => {
   assert.equal(g.doPost({ action: 'hr.overview', token: ch.token }).code, 'forbidden');
 });
 
-test('an employee logs in with the link and their Employee code', () => {
+test('an employee logs in with the link and their random password', () => {
   const g = fresh(4); g.call('hr.draw', HR); g.clearCache();
-  const link = codeOf(g, 'p2@demo.test');
-  const bad = g.doPost({ action: 'login.emp', data: { code: link, password: 'E1001' } });
-  assert.equal(bad.code, 'signin', "someone else's code does not open it");
-  assert.equal(g.doPost({ action: 'login.emp', data: { code: 'nope', password: 'E1002' } }).code, 'not_found');
-  const ok = g.doPost({ action: 'login.emp', data: { code: link, password: ' e1002 ' } });
-  assert.equal(ok.ok, true, 'case and spaces do not matter');
+  const pwOf = em => g.tab('Employees').find(r => r[1] === em)[5];
+  assert.match(pwOf('p2@demo.test'), /^[A-HJ-NP-Z2-9]{8}$/, 'a random password was made');
+  assert.equal(new Set(g.tab('Employees').map(r => r[5])).size, 4, 'all different');
+  const link = codeOf(g, 'p2@demo.test'), pw = pwOf('p2@demo.test');
+  const bad = g.doPost({ action: 'login.emp', data: { code: link, password: pwOf('p1@demo.test') } });
+  assert.equal(bad.code, 'signin', "someone else's password does not open it");
+  assert.equal(g.doPost({ action: 'login.emp', data: { code: link, password: 'E1002' } }).code, 'signin', 'the Employee Code is not the password');
+  assert.equal(g.doPost({ action: 'login.emp', data: { code: 'nope', password: pw } }).code, 'not_found');
+  const ok = g.doPost({ action: 'login.emp', data: { code: link, password: ' ' + pw.toLowerCase().slice(0, 4) + '-' + pw.slice(4) + ' ' } });
+  assert.equal(ok.ok, true, 'case, spaces and dashes do not matter');
   assert.equal(ok.email, 'p2@demo.test');
   assert.equal(g.doPost({ action: 'me.page', token: ok.token, data: { code: link } }).ok, true);
   assert.equal(g.doPost({ action: 'me.page', token: ok.token, data: { code: codeOf(g, 'p3@demo.test') } }).code, 'signin', 'one login opens one link');
   assert.equal(g.doPost({ action: 'hr.overview', token: ok.token }).code, 'forbidden');
-  assert.equal(g.call('hr.overview', HR).wrongOpens, 1, 'the wrong try is counted for HR to see');
+  assert.equal(g.call('hr.overview', HR).wrongOpens, 2, 'wrong tries are counted for HR to see');
+  assert.ok(!JSON.stringify(g.call('hr.overview', HR)).includes(pw), 'HR screens never show passwords');
+  // saving the list again keeps everyone's password
+  assert.equal(pwOf('p2@demo.test'), pw);
   for (let i = 0; i < 4; i++) g.doPost({ action: 'login.emp', data: { code: link, password: 'X' + i } });
-  assert.equal(g.doPost({ action: 'login.emp', data: { code: link, password: 'E1002' } }).code, 'limit');
+  assert.equal(g.doPost({ action: 'login.emp', data: { code: link, password: pw } }).code, 'limit');
 });
 
 test('next year: a copy with the Draw tab cleared is open for a new draw', () => {

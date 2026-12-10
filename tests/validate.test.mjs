@@ -13,8 +13,8 @@ test('header row skipped, tabs and quoted CSV understood', () => {
 test('flags blank names, bad e-mails, duplicates and the organiser', () => {
   const { rows } = parseList('A,a@demo.test,,E1\n,b@demo.test,,E2\nC,c@demo,,E3\nD,A@DEMO.test,,E4\nE,,,E5\nK,dev@demo.test,,E6\nL,l@demo.test\nM,m@demo.test,,e1');
   const r = checkList(rows, { organiser: 'dev@demo.test' });
-  assert.equal(r.ready, 1); assert.equal(r.bad, 7);
-  assert.deepEqual(r.rows.map(x => x.issues[0] || ''), ['', 'Name is blank', 'Not a valid e-mail', 'Same e-mail as line 1', 'E-mail is blank', 'The developer is organiser only, not in the draw', 'Employee Code is blank (it is their password)', 'Same Employee Code as line 1']);
+  assert.equal(r.ready, 2); assert.equal(r.bad, 6);
+  assert.deepEqual(r.rows.map(x => x.issues[0] || ''), ['', 'Name is blank', 'Not a valid e-mail', 'Same e-mail as line 1', 'E-mail is blank', 'The developer is organiser only, not in the draw', '', 'Same Employee Code as line 1']);
 });
 
 test('adding to the list flags people already on it', () => {

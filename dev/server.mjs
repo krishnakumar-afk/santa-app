@@ -27,6 +27,7 @@ function seed() {
   // like a list typed straight into the sheet: Active left blank, so HR still has to pick the roster
   gas.setTab('Employees', SEED.map(p => [p.name, p.email, p.dept, '', p.code]));
   gas.ctx.setHrPassword_(HR, 'santa-hr-demo'); // the dev log-in card shows this
+  gas.ctx.fillPasswords_(); // each demo person gets a random password, shown in their e-mail at /dev
   outbox = [];
   save();
 }

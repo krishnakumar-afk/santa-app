@@ -42,7 +42,9 @@ test('the company list in Sheet1 is copied into Employees, not picked, once', ()
     ['4', 'Amit Again', 'B4', 'ATS-Accounts', 'amit@demo.test', 'Active']
   ]);
   assert.match(g.ctx.importEmployees(), /Added 2 people/);
-  assert.deepEqual(g.tab('Employees'), [['Ragini Demo', 'ragini@demo.test', 'ATS-HR', 'No', 'B1'], ['Amit Demo', 'amit@demo.test', 'ATS-Accounts', 'No', 'B3']]);
+  const emp = g.tab('Employees');
+  assert.deepEqual(emp.map(r => r.slice(0, 5)), [['Ragini Demo', 'ragini@demo.test', 'ATS-HR', 'No', 'B1'], ['Amit Demo', 'amit@demo.test', 'ATS-Accounts', 'No', 'B3']]);
+  assert.ok(emp.every(r => /^[A-HJ-NP-Z2-9]{8}$/.test(r[5])), 'each imported person gets a password');
   assert.match(g.ctx.importEmployees(), /No new people/);
   assert.ok(g.props.get('RELAY_KEY').length >= 40, 'setup made a relay key');
 });
@@ -99,6 +101,8 @@ test('sending: invites marked sent, a refused address marked bounced, each mail 
     assert.deepEqual(m.from, { name: 'HR Team', address: 'hr.sender@demo.test' });
     const code = g.tab('Status').find(x => x[0] === m.to)[1];
     assert.ok(m.html.includes('/s/' + code));
+    const pw = g.tab('Employees').find(x => x[1] === m.to)[5];
+    assert.ok(pw && m.text.includes('Your password: ' + pw), 'their own password is in the e-mail');
     const others = people(5).map(p => p.email).filter(e => e !== m.to);
     assert.ok(!others.some(e => m.text.includes(e) || m.html.includes(e)), 'no other address in the mail');
   }

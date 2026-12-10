@@ -182,7 +182,7 @@ function importer() {
     <label class="muted" for="impTa" style="font-size:12px;font-weight:700">Paste rows: Name, Email, Department, Employee Code (one person per line)</label>
     <textarea id="impTa" spellcheck="false" placeholder="Name,Email,Department,Employee Code&#10;Aarav Mehta,aarav.mehta@demo.test,Finance,E1001">${esc(S.importText)}</textarea>
     <div class="drop" id="drop" tabindex="0" role="button">${ic('sheet')} Or drop the CSV file here, or click to choose it<input type="file" id="file" accept=".csv,text/csv,.txt" hidden></div>
-    <div style="font-size:12px;margin:6px 0 0"><a href="/Secret-Santa_Employee_List_Template.csv" download>${ic('sheet')} Download the template</a> (Name, Email, Department, Employee Code: it is their password)</div>
+    <div style="font-size:12px;margin:6px 0 0"><a href="/Secret-Santa_Employee_List_Template.csv" download>${ic('sheet')} Download the template</a> (Name, Email, Department, Employee Code. Each person gets a random password, kept in the sheet's Password column)</div>
     <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0 0;cursor:pointer"><input type="checkbox" id="impIn" ${S.importIn ? 'checked' : ''}> Put them in the roster now (untick to pick later)</label>
     <div class="seg" role="radiogroup" aria-label="Import mode">${[['replace', 'Replace the list'], ['add', 'Add to the list']].map(([k, l]) => `<button role="radio" aria-checked="${S.importMode === k}" data-mode="${k}" class="${S.importMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
   </div><div><div class="chksum" id="impSum"></div><div class="chkl" id="impList"></div>
@@ -375,7 +375,7 @@ function vMailSet() {
       <div class="muted" style="font-size:12px;margin-top:8px">Budget, gift day, place and the gift box date come from <button type="button" class="lnk" id="toSet">Settings</button>.</div>
     </form>
     <div class="box"><div class="bh">${ic('mail')} Every e-mail contains</div>
-      <ul class="has">${['A greeting with the person\'s first name', 'The opening line, then your message (first e-mail only)', 'A button with <b>their own private link</b>', '<b>Their password: their Employee Code</b> (the link opens only with it)', 'A note not to forward the e-mail', `The details from Settings: budget ${esc(s.currency)}${esc(s.budget)}, gift day, place${s.revealFrom ? ', gift box date' : ''}`, `"Keep it a secret!" and your sign-off (${esc(s.signOff)})`].map(t => `<li>${ic('check')}<span>${t}</span></li>`).join('')}</ul>
+      <ul class="has">${['A greeting with the person\'s first name', 'The opening line, then your message (first e-mail only)', 'A button with <b>their own private link</b>', '<b>Their own password</b> (random, from the sheet\'s Password column; the link opens only with it)', 'A note not to forward the e-mail', `The details from Settings: budget ${esc(s.currency)}${esc(s.budget)}, gift day, place${s.revealFrom ? ', gift box date' : ''}`, `"Keep it a secret!" and your sign-off (${esc(s.signOff)})`].map(t => `<li>${ic('check')}<span>${t}</span></li>`).join('')}</ul>
       <div class="muted" style="font-size:12px">It never says who buys for whom. Three kinds go out: the first e-mail, a reminder for people who have not opened their page, and "your person has changed" when someone joins or leaves late.</div></div>
   </div>
   <div><div class="seg" role="tablist" aria-label="Which e-mail" style="margin-bottom:10px">${[['invite', 'First e-mail'], ['remind', 'Reminder'], ['change', 'Person changed']].map(([k, l]) => `<button type="button" class="${S.prevKind === k ? 'on' : ''}" data-pk="${k}" role="tab" aria-selected="${S.prevKind === k}">${l}</button>`).join('')}</div>
@@ -438,7 +438,7 @@ async function fixEmail(email) {
 async function lateJoiner(email) {
   const known = typeof email === 'string' ? S.ov.people.find(x => x.email === email) : null;
   const v = known ? (await confirmDlg(`Add ${known.name} to the draw?`, 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', 'Add to the loop') ? { name: known.name, email: known.email, dept: known.dept, code: known.code } : null)
-    : await formDlg('Add a late joiner', 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', [['name', 'Name', 'text', ''], ['email', 'E-mail', 'email', ''], ['code', 'Employee Code (their password)', 'text', ''], ['dept', 'Department (optional)', 'text', '']], 'Add to the loop');
+    : await formDlg('Add a late joiner', 'They are slotted into the loop at a random point. Exactly one existing Santa gets a new person; they are told by e-mail without you seeing who.', [['name', 'Name', 'text', ''], ['email', 'E-mail', 'email', ''], ['code', 'Employee Code (optional)', 'text', ''], ['dept', 'Department (optional)', 'text', '']], 'Add to the loop');
   if (!v) return;
   const r = await act(() => api('hr.addLate', v));
   if (r) { await flushNotices(); toast(`${r.name} is in. One Santa was told about the change.`, 'userplus'); await sendFlow({ emails: [r.email], title: `Send ${r.name.split(' ')[0]} their e-mail?` }); }

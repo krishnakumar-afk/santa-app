@@ -57,7 +57,7 @@ export function busy(btn, on, label) {
 }
 
 /* ---------------------------------------------------------------- log in (passwords, no Google) */
-// HR: e-mail + their own password. Employees: their personal link + their Employee Code.
+// HR: e-mail + their own password. Employees: their personal link + the password in their e-mail.
 // The guard script answers with a signed session token, kept in this browser tab only (sessionStorage).
 let KIND = 'hr';
 const key = () => 'santa.' + KIND;
@@ -118,10 +118,10 @@ export function hrLogin(host) {
 /** The employee log-in card for one link. */
 export function empLogin(host, link) {
   const { f, err } = loginCard(host, {
-    title: 'Your Secret Santa', text: 'Enter your <b>Employee Code</b> to open your page. It is in the e-mail from HR.', icon: 'gift', button: 'Open my page',
-    fields: pwField('password', 'Employee Code', 'autocomplete="off" autocapitalize="characters" spellcheck="false"'),
+    title: 'Your Secret Santa', text: 'Enter the <b>password</b> from your e-mail to open your page.', icon: 'gift', button: 'Open my page',
+    fields: pwField('password', 'Password', 'autocomplete="off" autocapitalize="characters" spellcheck="false"'),
     note: `${ic('lock')} This link opens only with the code of the person it was sent to.`,
-    devHint: 'the code is in each e-mail at <a href="/dev" target="_blank">/dev</a> (demo codes look like E1001).'
+    devHint: 'the password is in each e-mail at <a href="/dev" target="_blank">/dev</a>.'
   });
   return onLogin(f, err, 'login.emp', v => ({ code: link, password: v.password }));
 }

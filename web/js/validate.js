@@ -47,7 +47,7 @@ export function checkList(rows, { existing = [], existingCodes = [], organiser =
     else seen.set(r.email, r.line);
     if (organiser && r.email === organiser.toLowerCase()) issues.push('The developer is organiser only, not in the draw');
     const code = String(r.code || '').trim().toLowerCase();
-    if (!code) issues.push('Employee Code is blank (it is their password)');
+    if (!code) { /* optional */ }
     else if (codes.has(code)) issues.push(codes.get(code) === 'already on the list' ? 'Employee Code already on the list' : 'Same Employee Code as line ' + codes.get(code));
     else codes.set(code, r.line);
     return { ...r, issues };
