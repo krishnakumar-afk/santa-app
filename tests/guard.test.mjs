@@ -361,11 +361,19 @@ test('HR log-in forgives spaces around a copied password; checkHrAccounts report
   assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'aK7pQ3xM9tRb' } }).ok, true);
 });
 
-test('newHrPasswordNoEmail shows a new HR password in the log and sends nothing', () => {
+test('HR passwords without e-mail: new accounts only, or everyone on reset', () => {
   const g = fresh(0);
   g.ctx.setHrPassword_(HR, 'old-password-1');
+  g.setSetting('HR accounts', HR + ', ' + DEV);
   const before = g.outbox.length;
-  const msg = g.ctx.newHrPasswordNoEmail();
+  const first = g.ctx.newHrPasswordNoEmail();
+  assert.ok(first.includes(DEV) && !first.includes(HR + ' '), 'only the account without one');
+  const devPw = first.match(/Password: (\S+)/)[1];
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: DEV, password: devPw } }).ok, true, 'the developer can be HR');
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'old-password-1' } }).ok, true, 'HR keeps theirs');
+  assert.match(g.ctx.newHrPasswordNoEmail(), /already has a password/);
+  g.setSetting('HR accounts', HR);
+  const msg = g.ctx.resetHrPasswordsNoEmail();
   assert.equal(g.outbox.length, before, 'no e-mail');
   const pw = msg.match(/Password: (\S+)/)[1];
   assert.equal(pw.length, 12);

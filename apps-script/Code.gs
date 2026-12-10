@@ -333,13 +333,17 @@ function checkHrAccounts() {
   var msg = lines.join('\n'); console.log(msg); return msg;
 }
 /**
- * Run from the script editor to hand HR their password yourself: makes a new password for every
- * HR account and shows it ONLY in the Execution log. No e-mail is sent. Old passwords and log-ins stop working.
+ * Run from the script editor to hand out HR passwords yourself, with no e-mail: makes a password for
+ * every HR account that has none yet and shows it ONLY in the Execution log.
  */
-function newHrPasswordNoEmail() {
+function newHrPasswordNoEmail() { return hrPasswordsNoEmail_(false); }
+/** Same, but gives EVERY HR account a new password (old ones and old log-ins stop working). */
+function resetHrPasswordsNoEmail() { return hrPasswordsNoEmail_(true); }
+function hrPasswordsNoEmail_(everyone) {
   var all = hrPasswords_(), list = hrList_(), lines = [];
   if (!list.length) { console.log('No HR accounts: put the e-mail in the Settings tab, row "HR accounts".'); return; }
   list.forEach(function (em) {
+    if (all[em] && !everyone) return;
     var v = all[em] ? all[em].v || 0 : 0, pw = tempPassword_();
     setHrPassword_(em, pw);
     var now = hrPasswords_(); now[em].v = v + 1;
@@ -347,7 +351,8 @@ function newHrPasswordNoEmail() {
     CacheService.getScriptCache().remove(failKey_('hr:' + em));
     lines.push('E-mail: ' + em + '   Password: ' + pw);
   });
-  var msg = 'New HR password (no e-mail sent). Give it to HR yourself; they can change it under Settings > Change my password.\n' + lines.join('\n');
+  var msg = lines.length ? 'New HR password (no e-mail sent). Give it to the person yourself; they can change it under Settings > Change my password.\n' + lines.join('\n')
+    : 'Every HR account already has a password. To give everyone a new one, run resetHrPasswordsNoEmail.';
   console.log(msg); return msg;
 }
 function resetHrPasswords() {
@@ -615,7 +620,7 @@ function hrSaveSettings_(email, d) {
       var dev = lc_(prop_('DEVELOPER')), seen = {}, list = [];
       String(v['HR accounts']).split(/[,;\s]+/).map(lc_).filter(String).forEach(function (e) {
         if (!EMAIL_RE.test(e)) throw err_('invalid', '"' + e + '" in HR accounts is not a valid e-mail.');
-        if (e !== dev && !seen[e]) { seen[e] = 1; list.push(e); }
+        if (!seen[e]) { seen[e] = 1; list.push(e); }
       });
       if (list.length > 10) throw err_('invalid', 'At most 10 HR accounts.');
       if (email !== dev && !seen[email]) throw err_('invalid', 'You cannot remove your own HR access.');

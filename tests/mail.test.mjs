@@ -186,8 +186,8 @@ test('HR accounts: HR adds a colleague, who gets a first password by e-mail; nob
   assert.equal(g.call('hr.saveSettings', 'hr.one@demo.test', { values: { 'HR accounts': 'hr.one@demo.test, not-an-email' } }).code, 'invalid');
   assert.equal(g.call('hr.saveSettings', 'hr.one@demo.test', { values: { 'HR accounts': 'hr.one@demo.test' } }).message, undefined);
   const r = g.call('hr.saveSettings', 'hr.one@demo.test', { values: { 'HR accounts': 'HR.One@demo.test, hr.new@demo.test; hr.new@demo.test, dev@demo.test' } });
-  assert.equal(g.call('hr.overview', 'hr.one@demo.test').hrAccounts, 'hr.one@demo.test, hr.new@demo.test', 'cleaned, no duplicates, developer left out');
-  assert.deepEqual(r.passwordsSent, ['hr.new@demo.test'], 'only the new account; hr.one got theirs when first saved');
+  assert.equal(g.call('hr.overview', 'hr.one@demo.test').hrAccounts, 'hr.one@demo.test, hr.new@demo.test, dev@demo.test', 'cleaned, no duplicates' );
+  assert.deepEqual(r.passwordsSent.sort(), ['dev@demo.test', 'hr.new@demo.test'], 'only the new accounts (the developer may be HR too); hr.one got theirs when first saved');
   const m = g.outbox.find(x => x.to === 'hr.new@demo.test');
   assert.match(m.subject, /HR password/);
   const pw = /Password: (\S+)/.exec(m.body)[1];
