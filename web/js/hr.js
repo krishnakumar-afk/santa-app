@@ -3,7 +3,7 @@ import { $, $$, esc, ic, ini, colorOf, fmtDate, ago, toast, confetti, busy, hrLo
 useSession('hr');
 import { parseList, checkList } from './validate.js';
 
-const S = { user: null, ov: null, view: 'dash', filter: 'all', dept: '', q: '', importOpen: false, importText: '', importMode: 'replace', importIn: true, mail: null, prevKind: 'invite', draftSamples: null };
+const S = { user: null, ov: null, view: 'dash', filter: 'all', dept: '', q: '', importOpen: false, importText: '', importMode: 'replace', importIn: true, mail: null, prevKind: 'invite', draftSamples: null, pick: new Set(), pickQ: '' };
 const STAGES = [['bulb', 'Thinking'], ['cart', 'Bought'], ['box', 'Wrapped'], ['gift', 'Ready']];
 const app = $('#app');
 
@@ -277,12 +277,54 @@ function vMail() {
     ${bounced.length ? `<div class="box"><div class="bh">${ic('alert')} Bounced</div>${bounced.map(p => `<div class="mini"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(p.name)} · <span class="muted">${esc(p.email)}</span></span><button class="btn b-line b-xs" data-fix="${esc(p.email)}">Fix and resend</button></div>`).join('')}</div>` : ''}
     <div class="box"><div class="bh">${ic('bell')} Reminders</div><div class="muted" style="font-size:13px">For people who have the e-mail but have not revealed their person yet.</div>
       <button class="btn b-gold b-sm" id="remind" style="margin-top:8px" ${people.some(p => p.sent && !p.revealed && !p.bounced) ? '' : 'disabled'}>${ic('bell')}Send reminders</button></div>
+    ${pickBox(people)}
   </div>
   ${mailPreview(sample, 'Preview. Each person gets their own name and link.')}</div>`);
   [['#toSetup', 'mailset'], ['#toSetup2', 'mailset'], ['#toDraw', 'draw']].forEach(([id, v]) => { const b = $(id); if (b) b.onclick = () => { S.view = v; render(); }; });
   const sa = $('#sendAll'); if (sa) sa.onclick = () => sendFlow({ which: 'unsent' });
   const rm = $('#remind'); if (rm) rm.onclick = () => sendFlow({ which: 'remind', reminder: true });
   $$('[data-fix]').forEach(b => b.onclick = () => fixEmail(b.dataset.fix));
+  bindPick(people);
+}
+
+/* Send to the people HR ticks: a first e-mail for anyone not sent yet, or the same e-mail again for someone who already had it. */
+function pickShown(people) {
+  const q = S.pickQ.trim().toLowerCase();
+  return q ? people.filter(p => (p.name + ' ' + p.email + ' ' + (p.dept || '')).toLowerCase().includes(q)) : people;
+}
+function pickRows(people) {
+  const shown = pickShown(people);
+  if (!shown.length) return '<div class="muted" style="font-size:12.5px;padding:8px 2px">Nobody matches.</div>';
+  return shown.map(p => {
+    const tag = p.bounced ? '<span class="pk-tag bad">Bounced</span>' : p.sent ? '<span class="pk-tag ok">Sent</span>' : '<span class="pk-tag">Not sent</span>';
+    return `<label class="ci pk"><input type="checkbox" class="rchk" data-sel="${esc(p.email)}" ${S.pick.has(p.email) ? 'checked' : ''}><span class="tx"><b>${esc(p.name || p.email)}</b><br><span>${esc(p.email)}${p.dept ? ' · ' + esc(p.dept) : ''}</span></span>${tag}</label>`;
+  }).join('');
+}
+function pickBox(people) {
+  return `<div class="box"><div class="bh">${ic('users')} Choose who gets it</div>
+    <div class="muted" style="font-size:12.5px;margin-bottom:8px">Tick people to send only to them. Someone who already has the e-mail gets it again.</div>
+    <input type="search" id="pickQ" class="pk-q" placeholder="Search name, e-mail or department" value="${esc(S.pickQ)}" aria-label="Search people">
+    <div class="rbar" style="margin:0 0 4px"><button type="button" class="btn b-line b-xs" id="pickShown">Tick all shown</button><button type="button" class="btn b-line b-xs" id="pickNone">Clear</button></div>
+    <div class="chkl" id="pickList">${pickRows(people)}</div>
+    <button class="btn b-berry" id="sendPicked" style="width:100%;margin-top:10px">${ic('send')}<span id="pickN"></span></button></div>`;
+}
+function bindPick(people) {
+  const list = $('#pickList'); if (!list) return;
+  const emails = new Set(people.map(p => p.email));
+  [...S.pick].forEach(e => { if (!emails.has(e)) S.pick.delete(e); });
+  const count = () => { const n = S.pick.size, b = $('#sendPicked'); $('#pickN').textContent = n ? `Send to ${n} selected` : 'Tick people to send'; b.disabled = !n; };
+  const bindRows = () => $$('[data-sel]').forEach(c => c.onchange = () => { c.checked ? S.pick.add(c.dataset.sel) : S.pick.delete(c.dataset.sel); count(); });
+  const rows = () => { list.innerHTML = pickRows(people); bindRows(); count(); };
+  $('#pickQ').oninput = (e) => { S.pickQ = e.target.value; rows(); };
+  $('#pickShown').onclick = () => { pickShown(people).forEach(p => S.pick.add(p.email)); rows(); };
+  $('#pickNone').onclick = () => { S.pick.clear(); rows(); };
+  $('#sendPicked').onclick = async () => {
+    const chosen = people.filter(p => S.pick.has(p.email)), again = chosen.filter(p => p.sent).length;
+    await sendFlow({ emails: chosen.map(p => p.email), title: `Send to ${chosen.length} selected?${again ? ` (${again} already had it and will get it again)` : ''}` });
+    S.pick.clear();
+    if (S.view === 'mail') vMail();
+  };
+  bindRows(); count();
 }
 function mailPreview(msg, note) {
   return `<div class="mailprev" id="mprev"><div class="mh"><b>To:</b> ${esc(msg?.to)}<br><b>Subject:</b> ${esc(msg?.subject)}<br><span>${note}</span></div><iframe title="E-mail preview" sandbox="" style="width:100%;height:520px;border:0;background:#fbf7f1" srcdoc="${esc('<body style="margin:0;padding:14px;background:#fbf7f1">' + (msg?.html || '') + '</body>')}"></iframe></div>`;
