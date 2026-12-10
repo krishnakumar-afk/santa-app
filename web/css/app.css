@@ -162,7 +162,8 @@ dialog::backdrop{background:rgba(14,34,51,.45)}
 .xmas-music.on{background:var(--berry);color:#fff;animation:xmas-pulse 1.8s ease-in-out infinite}
 @keyframes xmas-pulse{50%{box-shadow:0 0 0 7px rgba(210,58,90,.18),0 4px 14px rgba(14,34,51,.22)}}
 body:has(.epage.chatting) .xmas-music{bottom:calc(150px + env(safe-area-inset-bottom))}
-@media(min-width:520px){.xmas-music{right:calc(50% - 226px)}}
+@media(min-width:520px){body.emp .xmas-music{right:calc(50% - 226px)}}
+@media(max-width:900px){body:not(.emp) .xmas-music{bottom:calc(78px + env(safe-area-inset-bottom))}}
 @media(prefers-reduced-motion:reduce){.xmas-music.on{animation:none}}
 
 /* ------------------------------------------------------------------ HR e-mails: choose who gets it */
