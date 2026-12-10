@@ -148,15 +148,32 @@ dialog::backdrop{background:rgba(14,34,51,.45)}
 
 /* ------------------------------------------------------------------ employee page: snow, Santa, music (js/festive.js) */
 .xmas-snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:30}
-.xmas-sleigh{position:fixed;top:var(--y,90px);left:0;width:200px;pointer-events:none;z-index:31;transform:translateX(-240px);filter:drop-shadow(0 4px 6px rgba(14,34,51,.18))}
+.xmas-sleigh{position:fixed;top:var(--y,90px);left:0;width:180px;pointer-events:none;z-index:31;transform:translateX(-300px);filter:drop-shadow(0 4px 6px rgba(14,34,51,.18))}
 .xmas-sleigh svg{display:block;width:100%;height:auto}
 .xmas-sleigh.go{animation:xmas-fly 11s linear forwards}
+.xmas-sleigh.rev svg{transform:scaleX(-1)}
+.xmas-sleigh.rev.go{animation-name:xmas-fly-rev}
 @keyframes xmas-fly{
-  0%{transform:translateX(-240px) translateY(0) rotate(-4deg)}
+  0%{transform:translateX(-300px) translateY(0) rotate(-4deg)}
   25%{transform:translateX(calc(25vw - 60px)) translateY(-14px) rotate(-2deg)}
   50%{transform:translateX(calc(50vw - 100px)) translateY(6px) rotate(-5deg)}
   75%{transform:translateX(calc(75vw - 140px)) translateY(-10px) rotate(-3deg)}
-  100%{transform:translateX(calc(100vw + 40px)) translateY(-30px) rotate(-8deg)}
+  100%{transform:translateX(calc(100vw + 60px)) translateY(-30px) rotate(-8deg)}
+}
+@keyframes xmas-fly-rev{
+  0%{transform:translateX(calc(100vw + 60px)) translateY(0) rotate(4deg)}
+  25%{transform:translateX(calc(75vw - 140px)) translateY(-12px) rotate(2deg)}
+  50%{transform:translateX(calc(50vw - 100px)) translateY(8px) rotate(5deg)}
+  75%{transform:translateX(calc(25vw - 60px)) translateY(-10px) rotate(3deg)}
+  100%{transform:translateX(-300px) translateY(-28px) rotate(8deg)}
+}
+.xmas-gift{position:fixed;z-index:31;pointer-events:none;animation:xmas-drop 3s cubic-bezier(.45,0,.9,.6) forwards;filter:drop-shadow(0 2px 3px rgba(14,34,51,.25))}
+.xmas-gift svg{display:block;width:100%;height:auto}
+@keyframes xmas-drop{
+  0%{transform:translate(0,0) rotate(0);opacity:0}
+  8%{opacity:1}
+  85%{opacity:1}
+  100%{transform:translate(var(--drift),var(--fall)) rotate(var(--spin));opacity:0}
 }
 .xmas-music{position:fixed;right:14px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:32;width:44px;height:44px;border-radius:50%;border:0;cursor:pointer;display:grid;place-items:center;background:#fff;color:var(--muted);box-shadow:0 4px 14px rgba(14,34,51,.22)}
 .xmas-music.on{background:var(--berry);color:#fff;animation:xmas-pulse 1.8s ease-in-out infinite}
@@ -199,3 +216,16 @@ body:has(.epage.chatting) .xmas-now{bottom:calc(156px + env(safe-area-inset-bott
 .xmas-music .eq i:nth-child(2){animation-delay:.2s}.xmas-music .eq i:nth-child(3){animation-delay:.45s}.xmas-music .eq i:nth-child(4){animation-delay:.1s}
 @keyframes xmas-eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
 @media(prefers-reduced-motion:reduce){.xmas-tree .lt circle,.xmas-tree .star,.xmas-snowman,.xmas-lights .bulb{animation:none}}
+
+/* Ramagya Group: the RAIL pillar mark (web/brand/rail-mark.png, from the Ramagya design system; never recoloured or redrawn) */
+.rg-logo{width:28px;height:28px;flex:none;display:block;object-fit:contain}
+.epage .pbar .rg-logo{width:26px;height:26px}
+.side .wm .rg-logo,.mtop .rg-logo{width:32px;height:32px;background:#0f4450;border-radius:9px;padding:5px}
+.rg-hero{display:flex;flex-direction:column;align-items:center;gap:8px;margin:0 auto 18px}
+.rg-hero img{width:92px;height:92px;background:#0f4450;border-radius:20px;padding:14px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.rg-hero span{font-size:12px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:var(--gold)}
+@media(max-width:519px){.rg-hero img{width:74px;height:74px;padding:11px}}
+/* room under the string of lights so they never cover the logo or the page title */
+.side .wm{margin-top:24px}
+.mtop{margin-top:18px}
+.epage .pbar{padding-top:24px}

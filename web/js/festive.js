@@ -100,19 +100,53 @@ const SLEIGH = `<svg viewBox="0 0 330 80" xmlns="http://www.w3.org/2000/svg" ari
     <circle cx="26" cy="5" r="3" fill="#f6d2b8"/>
   </g>
 </svg>`;
+const GIFT_COLORS = [['#d23a5a', '#f4b740'], ['#1f7a4d', '#f4b740'], ['#3b82c4', '#fff'], ['#7c3aed', '#f4b740'], ['#f4b740', '#d23a5a']];
+function gift(x, y) {
+  const [box, ribbon] = GIFT_COLORS[Math.floor(Math.random() * GIFT_COLORS.length)];
+  const g = document.createElement('div');
+  g.className = 'xmas-gift';
+  g.setAttribute('aria-hidden', 'true');
+  const size = 16 + Math.round(Math.random() * 10);
+  g.style.cssText = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${size}px;--fall:${Math.round(innerHeight - y + 40)}px;--spin:${Math.round((Math.random() - 0.5) * 540)}deg;--drift:${Math.round((Math.random() - 0.5) * 80)}px;animation-duration:${(2.6 + Math.random() * 1.6).toFixed(2)}s`;
+  g.innerHTML = `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="9" width="20" height="13" rx="2" fill="${box}"/><rect x="1" y="6" width="22" height="5" rx="1.5" fill="${box}"/><path d="M12 6v16M1 8.5h22" stroke="${ribbon}" stroke-width="2.6"/><path d="M12 6c-2-4-7-4-6-1 1 2 4 1 6 1zm0 0c2-4 7-4 6-1-1 2-4 1-6 1z" fill="${ribbon}"/></svg>`;
+  g.addEventListener('animationend', () => g.remove());
+  document.body.appendChild(g);
+}
 function sleigh() {
-  const el = document.createElement('div');
-  el.className = 'xmas-sleigh';
-  el.setAttribute('aria-hidden', 'true');
-  el.innerHTML = SLEIGH;
-  document.body.appendChild(el);
-  if (reduced) return; // stays out of view; no flying for people who asked for less motion
+  if (reduced) return; // no flying for people who asked for less motion
+  const fleet = [];
+  for (let i = 0; i < 3; i++) {
+    const el = document.createElement('div');
+    el.className = 'xmas-sleigh';
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = SLEIGH;
+    el.addEventListener('animationend', () => { el.classList.remove('go', 'rev'); el.busy = false; });
+    document.body.appendChild(el);
+    fleet.push(el);
+  }
   const fly = () => {
-    el.style.setProperty('--y', Math.round(70 + Math.random() * Math.min(160, innerHeight * 0.25)) + 'px');
-    el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
+    const el = fleet.find(f => !f.busy);
+    if (!el || document.hidden) return;
+    el.busy = true;
+    const phone = innerWidth < 600, w = Math.round((phone ? 110 : 150) + Math.random() * (phone ? 50 : 90));
+    const y = Math.round(40 + Math.random() * Math.max(60, innerHeight * 0.4));
+    const secs = (phone ? 7 : 9) + Math.random() * 5;
+    el.style.cssText = `--y:${y}px;width:${w}px;animation-duration:${secs.toFixed(1)}s`;
+    el.classList.toggle('rev', Math.random() < 0.45);
+    void el.offsetWidth;
+    el.classList.add('go');
+    // Santa drops presents along the way
+    const drops = setInterval(() => {
+      if (!el.busy) return clearInterval(drops);
+      const r = el.getBoundingClientRect();
+      if (r.right < 0 || r.left > innerWidth) return;
+      const santaX = el.classList.contains('rev') ? r.left + r.width * 0.28 : r.right - r.width * 0.28;
+      if (Math.random() < 0.75) gift(santaX, r.top + r.height * 0.55);
+    }, 650 + Math.random() * 400);
   };
-  setTimeout(fly, 1800);
-  setInterval(fly, 24000);
+  setTimeout(fly, 1200);
+  setTimeout(fly, 4500);
+  setInterval(fly, 6500);
 }
 
 /* ------------------------------------------------------------ Christmas trees */
@@ -161,7 +195,19 @@ function treeSpots(W) {
     return out;
   }
   // HR dashboard: in the side menu's empty space on a computer; beside the music button on a phone
-  if (W > 860) return [['l', 14, 92, 66], ['l', 104, 64, 66], ['r', 70, 96, 0]];
+  if (W > 860) {
+    const out = [['r', 70, 96, 0]];
+    const me = document.querySelector('.shell .side .me'), items = document.querySelectorAll('.shell .side .nv');
+    if (me && items.length) {
+      const top = items[items.length - 1].getBoundingClientRect().bottom + 12, bottomEdge = me.getBoundingClientRect().top - 14;
+      const room = bottomEdge - top, big = Math.min(92, Math.floor(room * 0.75)); // a tree is 4/3 as tall as it is wide
+      if (big >= 44) {
+        const lift = Math.max(0, Math.round(innerHeight - bottomEdge));
+        out.push(['l', 14, big, lift], ['l', 14 + big - 6, Math.round(big * 0.7), lift]);
+      }
+    }
+    return out;
+  }
   if (W > 700) return [['r', 70, 90, 0], ['r', 156, 60, 0]];
   return [['r', 64, 52, 64], ['r', 114, 38, 64]];
 }
@@ -190,6 +236,7 @@ function trees() {
   };
   draw();
   addEventListener('resize', draw);
+  if (PAGE === 'hr') setInterval(draw, 1500); // the dashboard draws its menu after signing in; place the trees once it is there
 }
 
 /* ------------------------------------------------------------ a string of coloured lights along the top */

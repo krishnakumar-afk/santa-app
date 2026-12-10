@@ -63,11 +63,11 @@ function render() {
   const badge = { emps: fl, mail: bounced + (drawn() && !sentOut() ? 0 : 0), dash: ov.reported.length };
   app.innerHTML = `<div class="shell">
   <nav class="side" aria-label="Sections">
-    <div class="wm"><span class="mk">${ic('gift')}</span><span>Secret Santa</span></div>
+    <div class="wm"><img class="rg-logo" src="/brand/rail-mark.png" alt="Ramagya Group" width="28" height="28"><span>Secret Santa</span></div>
     ${VIEWS.map(([k, i, l]) => `<button class="nv ${S.view === k ? 'on' : ''}" data-view="${k}" ${S.view === k ? 'aria-current="page"' : ''}>${ic(i)}<span>${l}</span>${badge[k] ? `<em class="bd">${badge[k]}</em>` : ''}</button>`).join('')}
     <div class="me"><span class="av" style="background:var(--night)">${esc(ini(S.user.email))}</span><div style="min-width:0"><b>HR</b><br><span class="muted" style="font-size:11px;word-break:break-all">${esc(S.user.email)}</span></div><button class="lnk out" id="signout">Sign out</button></div>
   </nav>
-  <main class="main" id="main"><div class="mtop"><span class="mk">${ic('gift')}</span>Secret Santa<span class="who">${esc(S.user.email)}</span></div><div id="view"></div></main>
+  <main class="main" id="main"><div class="mtop"><img class="rg-logo" src="/brand/rail-mark.png" alt="Ramagya Group" width="28" height="28">Secret Santa<span class="who">${esc(S.user.email)}</span></div><div id="view"></div></main>
 </div>`;
   $$('.nv').forEach(b => b.onclick = () => { S.view = b.dataset.view; render(); window.scrollTo(0, 0); });
   $('#signout').onclick = () => { signOut(); start(); };

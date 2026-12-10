@@ -5,6 +5,7 @@ import { ideasFor, IDEA_COLORS } from './ideas.js';
 useSession('emp');
 const page = $('#page');
 const code = (location.pathname.match(/\/s\/([a-z0-9]+)/i) || [])[1] || new URLSearchParams(location.search).get('c') || '';
+const LOGO = '<img class="rg-logo" src="/brand/rail-mark.png" alt="Ramagya Group" width="28" height="28">';
 const STAGE_IC = ['bulb', 'cart', 'box', 'gift'];
 const QUICK = ['Tea or coffee?', 'Favourite colour?', 'Any allergies?', 'Something you collect?', 'Indoor or outdoor person?'];
 const REEL = ['Jingle', 'Snowflake', 'Reindeer', 'Mistletoe', 'Candy Cane', 'Gingerbread', 'Tinsel', 'Elf', 'Sleigh Bell', 'Holly'];
@@ -16,10 +17,10 @@ async function start() {
   if (!code) return shell('Secret Santa', `<div class="pc blocked">${ic('alert', 'lg')}<p><b>This link is incomplete</b></p><p class="muted">Open the link exactly as it is in your e-mail.</p></div>`);
   let u = currentUser();
   if (!u || u.code !== code) {
-    page.innerHTML = '<div class="pbar">' + ic('gift', '') + 'Secret Santa</div><div class="pbody" id="si"></div>';
+    page.innerHTML = '<div class="pbar">' + LOGO + 'Secret Santa</div><div class="pbody" id="si"></div>';
     u = await empLogin($('#si'), code);
   }
-  page.innerHTML = '<div class="pbar">' + ic('gift', '') + 'Secret Santa</div><div class="loading"><span class="spin"></span>Checking that this link belongs to you…</div>';
+  page.innerHTML = '<div class="pbar">' + LOGO + 'Secret Santa</div><div class="loading"><span class="spin"></span>Checking that this link belongs to you…</div>';
   await load();
 }
 async function load(quiet) {
@@ -37,7 +38,7 @@ function onError(e) {
 }
 function shell(title, body, bind) {
   page.className = 'epage';
-  page.innerHTML = `<div class="pbar">${ic('gift', '')}${esc(title)}</div><div class="pbody">${body}</div>`;
+  page.innerHTML = `<div class="pbar">${LOGO}${esc(title)}</div><div class="pbody">${body}</div>`;
   if (bind) bind();
 }
 
@@ -58,7 +59,7 @@ function render() {
   const nb = S.tab === 'chat' ? 0 : unread();
   const tabs = [['person', 'gift', 'Person'], ['ideas', 'bulb', 'Ideas'], ...(d.chat ? [['chat', 'chat', 'Chat']] : []), ['wish', 'heart', 'My wishes'], ['event', 'cal', 'Gift day']];
   page.className = 'epage' + (S.tab === 'chat' ? ' chatting' : '');
-  page.innerHTML = `<div class="pbar">${ic('gift', '')}${esc(d.settings.event)}<span class="who">${esc(d.me.email)}</span></div>
+  page.innerHTML = `<div class="pbar">${LOGO}${esc(d.settings.event)}<span class="who">${esc(d.me.email)}</span></div>
   <div class="pbody" id="pbody">${body}</div>${foot}
   <nav class="ptabs" aria-label="Sections">${tabs.map(([k, i, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" ${S.tab === k ? 'aria-current="page"' : ''}>${ic(i)}${l}${k === 'chat' && nb ? `<span class="nb">${nb}</span>` : ''}</button>`).join('')}</nav>`;
   bind();
