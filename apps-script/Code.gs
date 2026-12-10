@@ -332,6 +332,24 @@ function checkHrAccounts() {
   });
   var msg = lines.join('\n'); console.log(msg); return msg;
 }
+/**
+ * Run from the script editor to hand HR their password yourself: makes a new password for every
+ * HR account and shows it ONLY in the Execution log. No e-mail is sent. Old passwords and log-ins stop working.
+ */
+function newHrPasswordNoEmail() {
+  var all = hrPasswords_(), list = hrList_(), lines = [];
+  if (!list.length) { console.log('No HR accounts: put the e-mail in the Settings tab, row "HR accounts".'); return; }
+  list.forEach(function (em) {
+    var v = all[em] ? all[em].v || 0 : 0, pw = tempPassword_();
+    setHrPassword_(em, pw);
+    var now = hrPasswords_(); now[em].v = v + 1;
+    PropertiesService.getScriptProperties().setProperty('HR_PASSWORDS', JSON.stringify(now));
+    CacheService.getScriptCache().remove(failKey_('hr:' + em));
+    lines.push('E-mail: ' + em + '   Password: ' + pw);
+  });
+  var msg = 'New HR password (no e-mail sent). Give it to HR yourself; they can change it under Settings > Change my password.\n' + lines.join('\n');
+  console.log(msg); return msg;
+}
 function resetHrPasswords() {
   var all = hrPasswords_(), vers = {};
   hrList_().forEach(function (em) { if (all[em]) { vers[em] = all[em].v || 0; delete all[em]; } });

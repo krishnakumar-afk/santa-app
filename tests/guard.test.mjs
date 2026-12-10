@@ -361,3 +361,15 @@ test('HR log-in forgives spaces around a copied password; checkHrAccounts report
   assert.ok(!msg.includes('aK7pQ3xM9tRb'), 'never shows the password');
   assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'aK7pQ3xM9tRb' } }).ok, true);
 });
+
+test('newHrPasswordNoEmail shows a new HR password in the log and sends nothing', () => {
+  const g = fresh(0);
+  g.ctx.setHrPassword_(HR, 'old-password-1');
+  const before = g.outbox.length;
+  const msg = g.ctx.newHrPasswordNoEmail();
+  assert.equal(g.outbox.length, before, 'no e-mail');
+  const pw = msg.match(/Password: (\S+)/)[1];
+  assert.equal(pw.length, 12);
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: 'old-password-1' } }).code, 'signin', 'old one stops');
+  assert.equal(g.doPost({ action: 'login.hr', data: { email: HR, password: pw } }).ok, true);
+});
