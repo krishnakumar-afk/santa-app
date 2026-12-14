@@ -4,12 +4,8 @@
   "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/hr",
-      "destination": "/hr.html"
-    },
-    {
       "source": "/s/:code",
-      "destination": "/s.html"
+      "destination": "/s"
     }
   ],
   "headers": [
