@@ -82,27 +82,49 @@ function countdown(to, label) {
 function tickCountdown() { $$('.cd[data-to]').forEach(el => { el.outerHTML = countdown(el.dataset.to, el.getAttribute('aria-label')); }); }
 
 /* person */
+function hero() {
+  const d = S.d, s = d.settings;
+  const line = !d.revealOpen ? `Your Secret Santa adventure starts soon.` : d.revealed ? `Your person is counting on a lovely surprise.` : `Your gift box is ready. Who will it be?`;
+  return `<div class="ehero"><svg class="eh-flakes" viewBox="0 0 300 120" aria-hidden="true"><g fill="#fff">${[[20, 18, 2], [62, 70, 1.4], [110, 24, 1.8], [160, 92, 1.2], [205, 30, 2.2], [250, 78, 1.5], [282, 20, 1.3], [140, 52, 1], [40, 100, 1.6], [230, 108, 1.1]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('')}</g></svg>
+    <div class="eh-k">${esc(s.event)}</div><h2>Hi ${esc(first(d.me.name))}!</h2><p>${line}</p>
+    <div class="eh-facts"><span>${ic('gift')}Budget ${money(s.budget)}</span>${s.giftDay ? `<span>${ic('cal')}${fmtDate(s.giftDay)}</span>` : ''}${s.where ? `<span>${ic('users')}${esc(s.where)}</span>` : ''}</div></div>`;
+}
+function steps() {
+  const d = S.d, w = d.wish || {}, wished = !!((w.likes || []).length || (w.avoid || []).length || w.note);
+  const list = [['wish', 'heart', 'Fill my wish list', wished], ['person', 'gift', d.revealOpen ? 'See my person' : 'See my person on ' + fmtDate(d.settings.revealFrom), d.revealed], ['person', 'box', 'Get the gift ready', d.gift.stage >= 3]];
+  const n = list.filter(x => x[3]).length;
+  return `<div class="pc esteps"><div class="es-h"><b>My Secret Santa checklist</b><span>${n} of 3 done</span></div><div class="es-bar"><i style="width:${n / 3 * 100}%"></i></div>
+    ${list.map(([to, i, l, ok]) => `<button class="es-row ${ok ? 'ok' : ''}" data-go="${to}"><span class="es-ic">${ic(ok ? 'check' : i)}</span><span>${esc(l)}</span>${ok ? '<em>Done</em>' : '<em class="go">›</em>'}</button>`).join('')}</div>`;
+}
+function tiles() {
+  const d = S.d, nb = unread();
+  const t = [['wish', 'heart', 'My wishes', 'What I would like', 't-berry'], ['ideas', 'bulb', 'Gift ideas', d.revealed ? 'Picked for my person' : 'After the reveal', 't-gold'], ...(d.chat ? [['chat', 'chat', 'Chat', nb ? nb + ' new message' + (nb > 1 ? 's' : '') : 'Ask anonymously', 't-sky']] : []), ['event', 'cal', 'Gift day', fmtDate(d.settings.giftDay), 't-pine']];
+  return `<div class="etiles">${t.map(([to, i, l, sub, c]) => `<button class="etile ${c}" data-go="${to}"><span class="et-ic">${ic(i)}</span><b>${esc(l)}</b><small>${esc(sub)}</small>${to === 'chat' && nb ? `<span class="nb">${nb}</span>` : ''}</button>`).join('')}</div>`;
+}
+function lockedGift() {
+  return `<div class="glowbox" aria-hidden="true"><div class="gb-glow"></div><div class="giftbox still"><div class="base"></div><div class="rib"></div><div class="lid"></div><svg class="bow" viewBox="0 0 50 28"><path d="M25 24C15 4 2 4 4 15s16 9 21 9c5 0 19 2 21-9S35 4 25 24z" fill="#f4b740"/></svg></div><span class="gb-lock">${ic('lock')}</span></div>`;
+}
 function boxHTML() { return `<button class="giftbox" id="gbx" aria-label="Open the gift box" style="border:0;background:none;padding:0;display:block"><div class="base"></div><div class="rib"></div><div class="lid"></div><svg class="bow" viewBox="0 0 50 28"><path d="M25 24C15 4 2 4 4 15s16 9 21 9c5 0 19 2 21-9S35 4 25 24z" fill="#f4b740"/></svg></button>`; }
 function tabPerson() {
   const d = S.d;
-  if (!d.revealOpen) return `<h3 class="hello">Hi ${esc(first(d.me.name))}!</h3><div class="pc lockcard" style="margin-top:12px">${ic('lock', 'lg')}<p style="margin:6px 0 2px"><b>Your gift box opens on ${fmtDate(d.settings.revealFrom)}</b></p>${countdown(d.settings.revealFrom, 'Time until your gift box opens')}<p class="muted" style="font-size:12.5px;margin:0">Meanwhile, fill your own wish list so your Santa knows what you like.</p><button class="btn b-line b-sm" data-go="wish" style="margin-top:10px">${ic('heart')}My wishes</button></div>`;
+  if (!d.revealOpen) return hero() + `<div class="pc lockcard">${lockedGift()}<p class="lk-t">Your gift box opens on <b>${fmtDate(d.settings.revealFrom)}</b></p>${countdown(d.settings.revealFrom, 'Time until your gift box opens')}<p class="muted" style="font-size:12.5px;margin:0">Then you will find out who you are buying a gift for.</p></div>` + steps() + tiles();
   if (!d.revealed) {
-    let b = `<h3 class="hello">Hi ${esc(first(d.me.name))}!</h3>`;
+    let b = hero();
     b += `<div class="seg" role="radiogroup" aria-label="How to reveal" style="margin:10px 0 0">${[['box', 'Gift box'], ['scratch', 'Scratch'], ['spin', 'Spin']].map(([k, l]) => `<button role="radio" aria-checked="${S.style === k}" data-style="${k}" class="${S.style === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
     if (S.style === 'box') b += `<p class="muted" style="text-align:center;margin:10px 0 0">Tap the box to see who you are Secret Santa for.</p>${boxHTML()}`;
     if (S.style === 'scratch') b += `<p class="muted" style="text-align:center;margin:10px 0 0">Scratch the card to see who you are Secret Santa for.</p><div class="scratch" id="scr"><div><div class="muted" style="font-size:12px">You are Secret Santa for</div><div class="nm">${esc(d.giftee?.name)}</div></div><canvas id="scv" aria-label="Scratch card"></canvas></div><p class="muted" style="text-align:center;font-size:12px">Use your finger or mouse. <button class="lnk" id="skip">Just show me</button></p>`;
     if (S.style === 'spin') b += `<p class="muted" style="text-align:center;margin:10px 0 0">Spin the reel. It always lands on the right name.</p><div class="slot"><div class="slotwin" id="slotWin"><span id="slotName">?</span></div></div><button class="btn b-berry" id="spinBtn" style="width:100%">${ic('dice')}Spin</button>`;
-    b += `<div class="pc" style="margin-top:14px;font-size:13px"><b>${ic('star')} While you are here</b><div class="muted">Fill your own wish list so your Santa knows what you like.</div><button class="btn b-line b-xs" data-go="wish" style="margin-top:6px">Open my wishes</button></div>`;
+    b += steps() + tiles();
     return b;
   }
   const g = d.giftee, w = g.wish || { likes: [], avoid: [], note: '' };
-  return `<div class="flip ${S.flipped ? 'on' : ''}" id="flip" role="button" tabindex="0" aria-label="Flip the card"><div class="in">
-    <div class="face front"><div style="font-size:12.5px;opacity:.75">You are Secret Santa for</div><div class="nm">${esc(g.name)}</div><div><span class="chip" style="background:rgba(255,255,255,.14);color:#fff">${esc(g.dept || 'Staff')}</span></div><div class="hint">Tap to flip for their wishes</div></div>
+  return hero() + `<div class="flip ${S.flipped ? 'on' : ''}" id="flip" role="button" tabindex="0" aria-label="Flip the card"><div class="in">
+    <div class="face front"><span class="tag-hole" aria-hidden="true"></span><div style="font-size:12.5px;opacity:.75">You are Secret Santa for</div><div class="nm">${esc(g.name)}</div><div><span class="chip" style="background:rgba(255,255,255,.14);color:#fff">${esc(g.dept || 'Staff')}</span></div><div class="hint">Tap to flip for their wishes</div></div>
     <div class="face back"><b style="font-size:12.5px;color:var(--pine-d)">${ic('heart')} Likes</b>${tags(w.likes, 'like')}<b style="font-size:12.5px;color:var(--berry-d)">${ic('x')} Please avoid</b>${tags(w.avoid, 'avoid')}${w.note ? `<div style="font-size:12.5px;margin-top:4px"><b>Note:</b> ${esc(w.note)}</div>` : ''}${!w.likes.length && !w.avoid.length && !w.note ? `<div class="muted" style="font-size:12px">${esc(first(g.name))} has not filled a wish list yet.${d.chat ? ' Ask them in the chat!' : ''}</div>` : ''}<div class="hint" style="color:var(--muted)">Tap to flip back</div></div></div></div>
   <div class="pc"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:13.5px">My gift</b><span class="muted" style="font-size:12px">Budget ${money(d.settings.budget)}</span></div>
     <div class="track" id="track">${d.stages.map((l, k) => `<button data-st="${k}" class="${d.gift.stage >= k ? 'on' : ''}" aria-pressed="${d.gift.stage >= k}">${ic(STAGE_IC[k])}${esc(l)}</button>`).join('')}</div>
     <div class="muted" style="font-size:11.5px;margin-top:4px">HR sees only how many gifts are ready, never whose.</div></div>
-  <div class="g2" style="gap:8px;grid-template-columns:1fr 1fr"><button class="btn b-line b-sm" data-go="ideas">${ic('bulb')}Gift ideas</button>${d.chat ? `<button class="btn b-line b-sm" data-go="chat" data-chatto="person">${ic('chat')}Ask ${esc(first(g.name))}</button>` : ''}</div>`;
+  ` + steps() + tiles();
 }
 
 /* ideas */
