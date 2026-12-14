@@ -202,10 +202,10 @@ body:has(.epage.chatting) .xmas-music{bottom:calc(150px + env(safe-area-inset-bo
 .xmas-snowman{left:calc(50% - 40px);width:80px;animation:xmas-sway 4s ease-in-out infinite;transform-origin:50% 100%}
 @keyframes xmas-sway{50%{transform:rotate(3deg)}}
 @media(max-width:519px){.xmas-snowman{width:56px;left:calc(50% - 28px)}}
-.xmas-lights{position:fixed;top:0;left:0;right:0;height:26px;z-index:33;pointer-events:none;overflow:hidden}
+.xmas-lights{position:fixed;top:0;left:0;right:0;height:34px;z-index:33;pointer-events:none;overflow:hidden}
 .xmas-lights svg{display:block}
 .xmas-lights .bulb{animation:xmas-bulb 1.4s ease-in-out infinite;animation-delay:var(--d,0s)}
-@keyframes xmas-bulb{50%{opacity:.4}}
+@keyframes xmas-bulb{0%,100%{opacity:1;filter:drop-shadow(0 0 5px currentColor) brightness(1.15)}50%{opacity:.55;filter:none}}
 .xmas-now{position:fixed;right:66px;bottom:calc(80px + env(safe-area-inset-bottom));z-index:32;pointer-events:none;background:var(--night);color:#fff;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;box-shadow:0 4px 14px rgba(14,34,51,.25);opacity:0;transform:translateY(6px);transition:opacity .3s,transform .3s;white-space:nowrap;max-width:calc(100vw - 90px);overflow:hidden;text-overflow:ellipsis}
 .xmas-now.show{opacity:1;transform:none}
 @media(max-width:900px){body:not(.emp) .xmas-now{bottom:calc(84px + env(safe-area-inset-bottom))}}
@@ -226,9 +226,9 @@ body:has(.epage.chatting) .xmas-now{bottom:calc(156px + env(safe-area-inset-bott
 .rg-hero span{font-size:12px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:var(--gold)}
 @media(max-width:519px){.rg-hero img{width:74px;height:74px;padding:11px}}
 /* room under the string of lights so they never cover the logo or the page title */
-.side .wm{margin-top:24px}
-.mtop{margin-top:18px}
-.epage .pbar{padding-top:24px}
+.side .wm{margin-top:30px}
+.mtop{margin-top:26px}
+.epage .pbar{padding-top:32px}
 /* employee dashboard: welcome banner, glowing locked gift, checklist, shortcut tiles */
 .ehero{position:relative;overflow:hidden;border-radius:18px;padding:18px 18px 16px;margin:2px 0 12px;color:#fff;text-align:center;background:radial-gradient(420px 160px at 85% -20%,rgba(244,183,64,.35),transparent 60%),radial-gradient(300px 140px at 0% 120%,rgba(210,58,90,.45),transparent 65%),linear-gradient(150deg,var(--night),#1d4a6b);box-shadow:0 10px 26px rgba(14,34,51,.28);border-bottom:4px solid var(--gold);animation:rv .6s cubic-bezier(.3,1.4,.5,1)}
 .ehero .eh-flakes{position:absolute;inset:0;width:100%;height:100%;opacity:.55;pointer-events:none}
@@ -267,3 +267,9 @@ body:has(.epage.chatting) .xmas-now{bottom:calc(156px + env(safe-area-inset-bott
 .face.front{background:radial-gradient(300px 120px at 90% 0%,rgba(244,183,64,.3),transparent 60%),linear-gradient(150deg,var(--night),#1d4a6b)}
 .face .tag-hole{position:absolute;top:12px;left:50%;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:var(--cream);box-shadow:inset 0 1px 3px rgba(0,0,0,.35)}
 @media (prefers-reduced-motion:reduce){.ehero,.glowbox .gb-glow{animation:none}.etile{transition:none}}
+
+/* balloons and firecrackers (festive.js) */
+.xmas-balloon{position:fixed;bottom:-130px;z-index:29;pointer-events:none;animation:xmas-rise 14s linear forwards;filter:drop-shadow(0 4px 6px rgba(14,34,51,.2))}
+@keyframes xmas-rise{0%{transform:translate(0,0) rotate(-4deg)}25%{transform:translate(calc(var(--sway) * .5),calc(var(--rise) * -.25)) rotate(4deg)}50%{transform:translate(var(--sway),calc(var(--rise) * -.5)) rotate(-4deg)}75%{transform:translate(calc(var(--sway) * .4),calc(var(--rise) * -.75)) rotate(4deg)}100%{transform:translate(0,calc(var(--rise) * -1)) rotate(-4deg)}}
+.xmas-fireworks{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:30}
+@media(prefers-reduced-motion:reduce){.xmas-balloon,.xmas-fireworks{display:none}}

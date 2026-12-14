@@ -1,4 +1,5 @@
-// Christmas touches for every page: heavy falling snow and ice, Santa's sleigh flying across, Christmas trees and music (music.js).
+// Christmas touches for every page: heavy falling snow and ice, Santa's sleigh flying across, Christmas trees, glowing lights,
+// balloons, firecrackers with sound and music (music.js).
 // Everything is drawn in code (no image or sound files). Nothing here can block a click: the layers ignore the pointer.
 // Browsers do not let a page play sound by itself, so the music starts on the person's first tap or key, and the
 // round button turns it off or on (the choice is remembered on that device).
@@ -256,20 +257,128 @@ function lights() {
   el.className = 'xmas-lights';
   el.setAttribute('aria-hidden', 'true');
   document.body.appendChild(el);
-  const COLORS = ['#d23a5a', '#f4b740', '#1f9d5b', '#3b82c4', '#c26bff'];
+  // deep, saturated colours with a bright centre and a glow, on a dark wire
+  const COLORS = ['#ff1744', '#ffb300', '#00e676', '#2979ff', '#d500f9', '#ff6d00'];
   const draw = () => {
-    const W = innerWidth, gap = W < 520 ? 34 : 44, n = Math.ceil(W / gap) + 1;
-    let wire = 'M0 2', bulbs = '';
+    const W = innerWidth, gap = W < 520 ? 30 : 38, n = Math.ceil(W / gap) + 1;
+    let wire = 'M0 3', bulbs = '';
     for (let i = 0; i < n; i++) {
       const x = i * gap, mid = x + gap / 2;
-      wire += ` Q${mid} 14 ${x + gap} 2`;
+      wire += ` Q${mid} 16 ${x + gap} 3`;
       const c = COLORS[i % COLORS.length];
-      bulbs += `<g class="bulb" style="--d:${(i % 4) * 0.35}s"><rect x="${mid - 2.5}" y="9" width="5" height="4" rx="1" fill="#4b5563"/><ellipse cx="${mid}" cy="17.5" rx="4" ry="6" fill="${c}"/></g>`;
+      bulbs += `<g class="bulb" style="--d:${(i % 5) * 0.28}s;color:${c}"><circle cx="${mid}" cy="21" r="11" fill="url(#lg${i % COLORS.length})"/><rect x="${mid - 3}" y="10" width="6" height="5" rx="1.2" fill="#1a1f24"/><ellipse cx="${mid}" cy="21" rx="5" ry="7.5" fill="${c}"/><ellipse cx="${mid - 1.6}" cy="18.5" rx="1.6" ry="2.6" fill="#fff" opacity=".85"/></g>`;
     }
-    el.innerHTML = `<svg width="${W}" height="26" viewBox="0 0 ${W} 26" xmlns="http://www.w3.org/2000/svg"><path d="${wire}" stroke="#2f3b46" stroke-width="1.6" fill="none"/>${bulbs}</svg>`;
+    const defs = COLORS.map((c, k) => `<radialGradient id="lg${k}"><stop offset="0" stop-color="${c}" stop-opacity=".75"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`).join('');
+    el.innerHTML = `<svg width="${W}" height="34" viewBox="0 0 ${W} 34" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs><path d="${wire}" stroke="#0b0f13" stroke-width="2.2" fill="none"/>${bulbs}</svg>`;
   };
   draw();
   addEventListener('resize', draw);
+}
+
+/* ------------------------------------------------------------ balloons floating up */
+const BALLOON_COLORS = ['#ff1744', '#ffb300', '#00c853', '#2979ff', '#d500f9', '#ff6d00', '#00b8d4'];
+function balloon() {
+  if (document.hidden) return;
+  const c = BALLOON_COLORS[Math.floor(Math.random() * BALLOON_COLORS.length)];
+  const el = document.createElement('div');
+  el.className = 'xmas-balloon';
+  el.setAttribute('aria-hidden', 'true');
+  const w = Math.round((innerWidth < 600 ? 28 : 38) + Math.random() * 18);
+  el.style.cssText = `left:${Math.round(Math.random() * (innerWidth - w))}px;width:${w}px;--rise:${innerHeight + 220}px;--sway:${Math.round((Math.random() - 0.5) * 120)}px;animation-duration:${(11 + Math.random() * 7).toFixed(1)}s`;
+  el.innerHTML = `<svg viewBox="0 0 40 92" xmlns="http://www.w3.org/2000/svg"><path d="M20 50c3 8-5 14 0 22s-3 12 0 20" stroke="#5b6670" stroke-width="1" fill="none"/><ellipse cx="20" cy="24" rx="17" ry="21" fill="${c}"/><ellipse cx="13" cy="15" rx="4" ry="7" fill="#fff" opacity=".45" transform="rotate(-20 13 15)"/><path d="M17 44h6l-3 6z" fill="${c}"/></svg>`;
+  el.addEventListener('animationend', () => el.remove());
+  document.body.appendChild(el);
+}
+function balloons() {
+  if (reduced) return;
+  for (let i = 0; i < 4; i++) setTimeout(balloon, 600 + i * 900);
+  setInterval(balloon, innerWidth < 600 ? 5200 : 3400);
+}
+
+/* ------------------------------------------------------------ firecrackers bursting, with sound */
+// The bang is made in code (Web Audio). It plays only after the person's first tap (a browser rule) and only
+// while the music button is on, so turning the music off also silences the crackers.
+let fxAudio = null, tapped = false;
+const soundOn = () => { try { return tapped && localStorage.getItem('santa.music') !== 'off'; } catch { return tapped; } };
+const markTap = () => { tapped = true; try { fxAudio = fxAudio || new (window.AudioContext || window.webkitAudioContext)(); if (fxAudio.state === 'suspended') fxAudio.resume(); } catch {} };
+addEventListener('pointerdown', markTap, true);
+addEventListener('keydown', markTap, true);
+function noise(ac, secs) {
+  const b = ac.createBuffer(1, Math.ceil(ac.sampleRate * secs), ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+function bang(pan) {
+  if (!soundOn() || !fxAudio || document.hidden) return;
+  const ac = fxAudio, t = ac.currentTime, out = ac.createGain(), p = ac.createStereoPanner ? ac.createStereoPanner() : null;
+  out.gain.value = 0.55;
+  if (p) { p.pan.value = pan; out.connect(p).connect(ac.destination); } else out.connect(ac.destination);
+  // the boom
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = noise(ac, 1.2); f.type = 'lowpass'; f.frequency.setValueAtTime(1400, t); f.frequency.exponentialRampToValueAtTime(90, t + 0.9);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+  s.connect(f).connect(g).connect(out); s.start(t); s.stop(t + 1.2);
+  // the crackle that follows
+  for (let i = 0; i < 14; i++) {
+    const at = t + 0.25 + Math.random() * 0.9, c = ac.createBufferSource(), hf = ac.createBiquadFilter(), cg = ac.createGain();
+    c.buffer = noise(ac, 0.05); hf.type = 'highpass'; hf.frequency.value = 2500 + Math.random() * 3000;
+    cg.gain.setValueAtTime(0.0001, at); cg.gain.exponentialRampToValueAtTime(0.35 + Math.random() * 0.3, at + 0.004); cg.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+    c.connect(hf).connect(cg).connect(out); c.start(at); c.stop(at + 0.05);
+  }
+}
+function crackers() {
+  if (reduced) return;
+  const cv = document.createElement('canvas');
+  cv.className = 'xmas-fireworks';
+  cv.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(cv);
+  const cx = cv.getContext('2d');
+  let W = 0, H = 0, running = false;
+  const size = () => { const dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  size(); addEventListener('resize', size);
+  const rockets = [], sparks = [];
+  const PAL = [['#ff1744', '#ffd180'], ['#ffb300', '#fff59d'], ['#00e676', '#b9f6ca'], ['#2979ff', '#82b1ff'], ['#d500f9', '#ea80fc'], ['#ff6d00', '#ffe0b2']];
+  function launch() {
+    if (document.hidden) return;
+    const x = W * (0.12 + Math.random() * 0.76), top = H * (0.12 + Math.random() * 0.3);
+    rockets.push({ x, y: H + 10, ty: top, vx: (Math.random() - 0.5) * 1.2, col: PAL[Math.floor(Math.random() * PAL.length)] });
+    if (!running) { running = true; requestAnimationFrame(tick); }
+  }
+  function burst(r) {
+    const n = 70 + Math.floor(Math.random() * 40), ring = Math.random() < 0.35;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.1, sp = ring ? 4.2 : 1 + Math.random() * 4.4;
+      sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: 0.011 + Math.random() * 0.012, c: Math.random() < 0.7 ? r.col[0] : r.col[1], tw: Math.random() < 0.4 });
+    }
+    bang(Math.max(-1, Math.min(1, (r.x / W) * 2 - 1)));
+  }
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(3, (now - last) / 16.7); last = now;
+    cx.globalCompositeOperation = 'destination-out';
+    cx.fillStyle = 'rgba(0,0,0,.28)'; cx.fillRect(0, 0, W, H); // leaves short glowing trails
+    cx.globalCompositeOperation = 'lighter';
+    for (let i = rockets.length - 1; i >= 0; i--) {
+      const r = rockets[i]; r.y -= 9 * dt; r.x += r.vx * dt;
+      cx.fillStyle = '#ffe9a8'; cx.beginPath(); cx.arc(r.x, r.y, 2.4, 0, 7); cx.fill();
+      cx.fillStyle = 'rgba(255,200,90,.5)'; cx.beginPath(); cx.arc(r.x - r.vx, r.y + 8, 1.6, 0, 7); cx.fill();
+      if (r.y <= r.ty) { rockets.splice(i, 1); burst(r); }
+    }
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.vx *= 0.975; p.vy = p.vy * 0.975 + 0.06 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= p.decay * dt;
+      if (p.life <= 0) { sparks.splice(i, 1); continue; }
+      if (p.tw && Math.random() < 0.3) continue; // twinkle
+      cx.globalAlpha = Math.min(1, p.life * 1.4); cx.fillStyle = p.c;
+      cx.beginPath(); cx.arc(p.x, p.y, 2.1, 0, 7); cx.fill();
+    }
+    cx.globalAlpha = 1;
+    if (rockets.length || sparks.length) requestAnimationFrame(tick);
+    else { running = false; cx.clearRect(0, 0, W, H); }
+  }
+  const show = () => { const k = 1 + Math.floor(Math.random() * 3); for (let i = 0; i < k; i++) setTimeout(launch, i * 420); };
+  setTimeout(show, 2500);
+  setInterval(show, 9000 + Math.random() * 4000);
 }
 
 import './music.js';
@@ -277,3 +386,5 @@ lights();
 snow();
 trees();
 sleigh();
+balloons();
+crackers();
