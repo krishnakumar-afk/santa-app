@@ -96,7 +96,7 @@ function vDash() {
       <div class="bar" style="height:8px">${STAGES.map((_, k) => `<i style="width:${pct(ov.stages[k], n)}%;background:${['#e3dbcf', 'var(--gold)', 'var(--sky)', 'var(--pine)'][k]}"></i>`).join('')}</div>
       <div class="muted" style="font-size:12px;margin-top:8px">${ready} of ${n} gifts ready. Counts only: you never see whose gift is whose.</div></div>
     <div class="box"><div class="bh">${ic('heart')} Activity</div>
-      <div class="mini"><span>Wish lists filled</span><b>${wish} of ${n}</b></div>
+      <div class="mini"><span>Wish lists done</span><b>${wish} of ${n}</b></div>
       <div class="mini"><span>Anonymous messages</span><b>${ov.messages}</b></div>
       <div class="mini"><span>Links opened by the wrong account (blocked)</span><b>${ov.wrongOpens}</b></div>
       <div class="mini"><span>Bounced e-mails</span><b>${people.filter(p => p.bounced).length}</b></div>

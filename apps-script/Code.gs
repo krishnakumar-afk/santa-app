@@ -535,7 +535,7 @@ function hrOverview_() {
   var s = settings_(), emps = employees_(), st = statusRows_(), wishes = readTab_('Wishes'), gifts = readTab_('Gifts');
   var msgs = readTab_('Messages'), checks = checkRows_(emps);
   var byEmail = {}; st.forEach(function (r) { byEmail[lc_(r[0])] = r; });
-  var wishSet = {}; wishes.forEach(function (r) { if (r[1] || r[2] || r[3]) wishSet[lc_(r[0])] = 1; });
+  var wishSet = {}; wishes.forEach(function (r) { wishSet[lc_(r[0])] = 1; }); // "Nothing special" counts as done
   var stages = [0, 0, 0, 0]; gifts.forEach(function (g) { var k = STAGES.indexOf(g[1]); if (k >= 0) stages[k]++; });
   var drawn = drawRows_().length;
   var people = emps.map(function (e, i) {
@@ -1038,7 +1038,9 @@ function myPair_(email) {
 }
 function wishOf_(email) {
   var r = readTab_('Wishes').filter(function (w) { return lc_(w[0]) === email; })[0];
-  return r ? { likes: split_(r[1]), avoid: split_(r[2]), note: r[3] } : { likes: [], avoid: [], note: '' };
+  // a saved row with nothing in it means they chose "Nothing special"; no row means not answered yet
+  if (!r) return { likes: [], avoid: [], note: '', done: false, nothing: false };
+  return { likes: split_(r[1]), avoid: split_(r[2]), note: r[3], done: true, nothing: !r[1] && !r[2] && !r[3] };
 }
 function split_(s) { return String(s || '').split(',').map(function (x) { return x.trim(); }).filter(String); }
 function dayStr_(d) { return Utilities.formatDate(d || new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
@@ -1065,8 +1067,8 @@ function pageData_(email, d) {
     if (revealed && pair.giftee) {
       var g = byEmail[pair.giftee] || {};
       out.giftee = { name: g.name || '', dept: g.dept || '', wish: wishOf_(pair.giftee) };
-    } else if (revealOpen_(s) && pair.giftee) {
-      // the name is sent only so the reveal animation can play; the page asks to reveal first
+    } else if (revealOpen_(s) && out.wish.done && pair.giftee) {
+      // the name is sent only so the reveal animation can play, and only after their own wish list is in
       out.giftee = { name: (byEmail[pair.giftee] || {}).name || '', dept: (byEmail[pair.giftee] || {}).dept || '', wish: null };
     }
     if (s.chat) out.chat = threads_(email, pair, revealed);
@@ -1098,7 +1100,10 @@ function meReveal_(email, d) {
   return withLock_(function () {
     var m = myStatus_(email, String(d.code || ''));
     if (!revealOpen_(publicSettings_(settings_()))) throw err_('locked', 'Not yet. Your person can be opened from the date in the e-mail.');
-    if (!m.row[4]) { m.row[4] = now_(); writeTab_('Status', m.rows); }
+    if (!m.row[4]) {
+      if (!wishOf_(email).done) throw err_('locked', 'First fill your wish list, or choose "Nothing special".');
+      m.row[4] = now_(); writeTab_('Status', m.rows);
+    }
     return pageData_(email, d);
   });
 }
@@ -1108,10 +1113,12 @@ function meSaveWishes_(email, d) {
     var likes = (d.likes || []).filter(function (x) { return LIKES.indexOf(x) >= 0; });
     var avoid = (d.avoid || []).filter(function (x) { return AVOID.indexOf(x) >= 0; });
     var note = String(d.note || '').replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_NOTE);
+    if (d.nothing === true) { likes = []; avoid = []; note = ''; }
+    else if (!likes.length && !avoid.length && !note) throw err_('invalid', 'Pick at least one wish, or choose "Nothing special".');
     var rows = readTab_('Wishes').filter(function (r) { return lc_(r[0]) !== email; });
     rows.push([email, likes.join(', '), avoid.join(', '), note, now_()]);
     writeTab_('Wishes', rows);
-    return { wish: { likes: likes, avoid: avoid, note: note } };
+    return pageData_(email, d); // the whole page: saving the first time unlocks the gift box
   });
 }
 function giftRow_(email, fn) {

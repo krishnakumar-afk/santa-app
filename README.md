@@ -60,7 +60,7 @@ Locally, HR logs in as `hr@demo.test` / `santa-hr-demo`; each demo person's pass
 ### 5. HR's part (dashboard only)
 1. **E-mail setup**: enter the e-mail ID the mails go from and its password, save, and **Send me a test e-mail**. For Google Workspace (ramagyagroup.com and ramagyaschool.com both are) the password must be an **App Password**: turn on 2-Step Verification for that account, then create one at <https://myaccount.google.com/apppasswords>. The normal password is refused. Then write the subject, your message and the sign-off; the preview shows the first e-mail, the reminder and the "person changed" notice.
 2. **Employees and roster**: tick who takes part (filters by department, "Pick N shown" for a whole department). Each person's password is made automatically (at import, when added, and at the latest at the draw). Nobody needs to type one. To make passwords for rows typed straight into the sheet, run `makePasswords`. To give someone a new password before sending, clear their cell and run `makePasswords`.
-3. **The draw** > **E-mails** > **Send**. Then watch the dashboard and send reminders.
+3. **The draw** > **E-mails** > **Send**. Each employee first fills a wish list or picks "Nothing special"; only then do the gift box, scratch card and spin open. Then watch the dashboard and send reminders.
 
 ## Changing the script later
 Edit `Code.gs`, then **Deploy > Manage deployments > (pencil) > Version: New version > Deploy**. The `/exec` address stays the same. A brand-new deployment would get a new address, and then `config.js` must change too.

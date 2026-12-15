@@ -30,6 +30,7 @@ function assertOneLoop(m, n) {
 }
 const deptOf = email => people(40).find(p => p.email === email)?.dept;
 const codeOf = (g, email) => g.tab('Status').find(r => r[0] === email)[1];
+const wishNone = (g, email) => g.call('me.saveWishes', email, { code: codeOf(g, email), nothing: true });
 const santaOf = (m, email) => Object.keys(m).find(k => m[k] === email);
 
 test('setup makes the 7 tabs and a secret key', () => {
@@ -161,6 +162,7 @@ test('HR overview carries counts, never pairs', () => {
 test('a link opens only for the account it was sent to', () => {
   const g = fresh(4); g.call('hr.draw', HR);
   const m = pairs(g), code = codeOf(g, 'p1@demo.test');
+  wishNone(g, 'p1@demo.test');
   const ok = g.call('me.page', 'p1@demo.test', { code });
   assert.equal(ok.ok, true);
   assert.equal(ok.giftee.name, people(4).find(p => p.email === m['p1@demo.test']).name);
@@ -177,9 +179,10 @@ test('reveal, wishes, gift stage and ideas', () => {
   const g = fresh(4); g.call('hr.draw', HR);
   const m = pairs(g), me = 'p1@demo.test', to = m[me];
   g.call('me.saveWishes', to, { code: codeOf(g, to), likes: ['Books', 'Hacking'], avoid: ['Sweets'], note: 'Reading more\nthis year' });
+  wishNone(g, me);
   const r = g.call('me.reveal', me, { code: codeOf(g, me) });
   assert.equal(r.revealed, true);
-  assert.deepEqual(r.giftee.wish, { likes: ['Books'], avoid: ['Sweets'], note: 'Reading more this year' });
+  assert.deepEqual(r.giftee.wish, { likes: ['Books'], avoid: ['Sweets'], note: 'Reading more this year', done: true, nothing: false });
   assert.equal(g.call('me.setStage', me, { code: codeOf(g, me), stage: 3 }).stage, 3);
   assert.equal(g.call('me.setStage', me, { code: codeOf(g, me), stage: 9 }).code, 'invalid');
   g.call('me.saveIdeas', me, { code: codeOf(g, me), saved: ['Book light, clip-on'] });
@@ -189,8 +192,29 @@ test('reveal, wishes, gift stage and ideas', () => {
   assert.ok(!JSON.stringify(g.tab('Gifts')).includes(me), 'giver hashed');
 });
 
+test('the wish list (or "Nothing special") comes before the reveal', () => {
+  const g = fresh(4); g.call('hr.draw', HR);
+  const m = pairs(g), me = 'p1@demo.test', code = codeOf(g, me), name = people(4).find(p => p.email === m[me]).name;
+  const p = g.call('me.page', me, { code });
+  assert.equal(p.wish.done, false); assert.equal(p.giftee, undefined);
+  assert.ok(!JSON.stringify(p).includes(name), 'the name is not even sent to the browser yet');
+  const no = g.call('me.reveal', me, { code });
+  assert.equal(no.code, 'locked'); assert.match(no.message, /wish list/);
+  assert.equal(g.call('me.saveWishes', me, { code, likes: [], avoid: [], note: '  ' }).code, 'invalid', 'an empty list is not an answer');
+  assert.equal(g.call('me.saveWishes', me, { code, likes: ['Hacking'] }).code, 'invalid');
+  const s = g.call('me.saveWishes', me, { code, nothing: true });
+  assert.deepEqual(s.wish, { likes: [], avoid: [], note: '', done: true, nothing: true });
+  assert.equal(s.giftee.name, name, 'unlocked in the same answer');
+  assert.equal(g.call('me.reveal', me, { code }).revealed, true);
+  assert.equal(g.call('hr.overview', HR).people.find(x => x.email === me).wish, true, 'counts as done for HR');
+  // their own Santa is told "nothing special"
+  const santa = santaOf(m, me); wishNone(g, santa);
+  assert.equal(g.call('me.reveal', santa, { code: codeOf(g, santa) }).giftee.wish.nothing, true);
+});
+
 test('reveal waits for the "Reveal from" date', () => {
   const g = fresh(3); g.call('hr.draw', HR);
+  wishNone(g, 'p1@demo.test');
   g.setSetting('Reveal from', '2999-01-01');
   const p = g.call('me.page', 'p1@demo.test', { code: codeOf(g, 'p1@demo.test') });
   assert.equal(p.revealOpen, false); assert.equal(p.giftee, undefined);
@@ -201,6 +225,7 @@ test('anonymous chat both ways, report hides it and HR sees only the reported te
   const g = fresh(5); g.call('hr.draw', HR);
   const m = pairs(g), santa = 'p1@demo.test', person = m[santa];
   assert.equal(g.call('me.send', santa, { code: codeOf(g, santa), to: 'person', text: 'hi' }).code, 'locked', 'reveal first');
+  wishNone(g, santa);
   g.call('me.reveal', santa, { code: codeOf(g, santa) });
   g.call('me.send', santa, { code: codeOf(g, santa), to: 'person', text: 'Tea or coffee?' });
   const pp = g.call('me.page', person, { code: codeOf(g, person) });

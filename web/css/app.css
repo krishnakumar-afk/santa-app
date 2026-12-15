@@ -273,3 +273,10 @@ body:has(.epage.chatting) .xmas-now{bottom:calc(156px + env(safe-area-inset-bott
 @keyframes xmas-rise{0%{transform:translate(0,0) rotate(-4deg)}25%{transform:translate(calc(var(--sway) * .5),calc(var(--rise) * -.25)) rotate(4deg)}50%{transform:translate(var(--sway),calc(var(--rise) * -.5)) rotate(-4deg)}75%{transform:translate(calc(var(--sway) * .4),calc(var(--rise) * -.75)) rotate(4deg)}100%{transform:translate(0,calc(var(--rise) * -1)) rotate(-4deg)}}
 .xmas-fireworks{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:30}
 @media(prefers-reduced-motion:reduce){.xmas-balloon,.xmas-fireworks{display:none}}
+/* wish list first */
+.wfirst{display:flex;flex-direction:column;gap:2px;margin:12px 2px 8px;font-size:13px}
+.wfirst b{font-family:Georgia,serif;font-size:17px;color:var(--night)}
+.wfirst span{color:var(--muted)}
+.wor{display:flex;align-items:center;gap:10px;margin:10px 0;color:var(--muted);font-size:12px}
+.wor:before,.wor:after{content:"";flex:1;height:1px;background:var(--line)}
+#wishNone.on{background:var(--pine);border-color:var(--pine);color:#fff}

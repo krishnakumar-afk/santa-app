@@ -81,16 +81,19 @@ function countdown(to, label) {
 }
 function tickCountdown() { $$('.cd[data-to]').forEach(el => { el.outerHTML = countdown(el.dataset.to, el.getAttribute('aria-label')); }); }
 
+/* the wish list comes first: until it is answered (or "Nothing special"), the reveal stays locked */
+const needWish = () => !S.d.revealed && S.d.wish.done === false;
+
 /* person */
 function hero() {
   const d = S.d, s = d.settings;
-  const line = !d.revealOpen ? `Your Secret Santa adventure starts soon.` : d.revealed ? `Your person is counting on a lovely surprise.` : `Your gift box is ready. Who will it be?`;
+  const line = !d.revealOpen ? `Your Secret Santa adventure starts soon.` : d.revealed ? `Your person is counting on a lovely surprise.` : needWish() ? `First tell your own Santa what you would like.` : `Your gift box is ready. Who will it be?`;
   return `<div class="ehero"><svg class="eh-flakes" viewBox="0 0 300 120" aria-hidden="true"><g fill="#fff">${[[20, 18, 2], [62, 70, 1.4], [110, 24, 1.8], [160, 92, 1.2], [205, 30, 2.2], [250, 78, 1.5], [282, 20, 1.3], [140, 52, 1], [40, 100, 1.6], [230, 108, 1.1]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('')}</g></svg>
     <div class="eh-k">${esc(s.event)}</div><h2>Hi ${esc(first(d.me.name))}!</h2><p>${line}</p>
     <div class="eh-facts"><span>${ic('gift')}Budget ${money(s.budget)}</span>${s.giftDay ? `<span>${ic('cal')}${fmtDate(s.giftDay)}</span>` : ''}${s.where ? `<span>${ic('users')}${esc(s.where)}</span>` : ''}</div></div>`;
 }
 function steps() {
-  const d = S.d, w = d.wish || {}, wished = !!((w.likes || []).length || (w.avoid || []).length || w.note);
+  const d = S.d, w = d.wish || {}, wished = w.done ?? !!((w.likes || []).length || (w.avoid || []).length || w.note);
   const list = [['wish', 'heart', 'Fill my wish list', wished], ['person', 'gift', d.revealOpen ? 'See my person' : 'See my person on ' + fmtDate(d.settings.revealFrom), d.revealed], ['person', 'box', 'Get the gift ready', d.gift.stage >= 3]];
   const n = list.filter(x => x[3]).length;
   return `<div class="pc esteps"><div class="es-h"><b>My Secret Santa checklist</b><span>${n} of 3 done</span></div><div class="es-bar"><i style="width:${n / 3 * 100}%"></i></div>
@@ -108,6 +111,8 @@ function boxHTML() { return `<button class="giftbox" id="gbx" aria-label="Open t
 function tabPerson() {
   const d = S.d;
   if (!d.revealOpen) return hero() + `<div class="pc lockcard">${lockedGift()}<p class="lk-t">Your gift box opens on <b>${fmtDate(d.settings.revealFrom)}</b></p>${countdown(d.settings.revealFrom, 'Time until your gift box opens')}<p class="muted" style="font-size:12.5px;margin:0">Then you will find out who you are buying a gift for.</p></div>` + steps() + tiles();
+  if (needWish()) return hero() + `<div class="wfirst"><b>Step 1 of 2</b><span>Fill this in, or choose "Nothing special". Then your gift box, scratch card and spin open.</span></div>` + wishForm() +
+    `<div class="pc lockcard">${lockedGift()}<p class="lk-t"><b>Step 2: see who you are Secret Santa for</b></p><p class="muted" style="font-size:12.5px;margin:0">Opens as soon as you save your wish list.</p></div>`;
   if (!d.revealed) {
     let b = hero();
     b += `<div class="seg" role="radiogroup" aria-label="How to reveal" style="margin:10px 0 0">${[['box', 'Gift box'], ['scratch', 'Scratch'], ['spin', 'Spin']].map(([k, l]) => `<button role="radio" aria-checked="${S.style === k}" data-style="${k}" class="${S.style === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
@@ -120,7 +125,7 @@ function tabPerson() {
   const g = d.giftee, w = g.wish || { likes: [], avoid: [], note: '' };
   return hero() + `<div class="flip ${S.flipped ? 'on' : ''}" id="flip" role="button" tabindex="0" aria-label="Flip the card"><div class="in">
     <div class="face front"><span class="tag-hole" aria-hidden="true"></span><div style="font-size:12.5px;opacity:.75">You are Secret Santa for</div><div class="nm">${esc(g.name)}</div><div><span class="chip" style="background:rgba(255,255,255,.14);color:#fff">${esc(g.dept || 'Staff')}</span></div><div class="hint">Tap to flip for their wishes</div></div>
-    <div class="face back"><b style="font-size:12.5px;color:var(--pine-d)">${ic('heart')} Likes</b>${tags(w.likes, 'like')}<b style="font-size:12.5px;color:var(--berry-d)">${ic('x')} Please avoid</b>${tags(w.avoid, 'avoid')}${w.note ? `<div style="font-size:12.5px;margin-top:4px"><b>Note:</b> ${esc(w.note)}</div>` : ''}${!w.likes.length && !w.avoid.length && !w.note ? `<div class="muted" style="font-size:12px">${esc(first(g.name))} has not filled a wish list yet.${d.chat ? ' Ask them in the chat!' : ''}</div>` : ''}<div class="hint" style="color:var(--muted)">Tap to flip back</div></div></div></div>
+    <div class="face back"><b style="font-size:12.5px;color:var(--pine-d)">${ic('heart')} Likes</b>${tags(w.likes, 'like')}<b style="font-size:12.5px;color:var(--berry-d)">${ic('x')} Please avoid</b>${tags(w.avoid, 'avoid')}${w.note ? `<div style="font-size:12.5px;margin-top:4px"><b>Note:</b> ${esc(w.note)}</div>` : ''}${w.nothing ? `<div style="font-size:12.5px"><b>Nothing special.</b> ${esc(first(g.name))} is happy with any surprise.</div>` : !w.likes.length && !w.avoid.length && !w.note ? `<div class="muted" style="font-size:12px">${esc(first(g.name))} has not filled a wish list yet.${d.chat ? ' Ask them in the chat!' : ''}</div>` : ''}<div class="hint" style="color:var(--muted)">Tap to flip back</div></div></div></div>
   <div class="pc"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:13.5px">My gift</b><span class="muted" style="font-size:12px">Budget ${money(d.settings.budget)}</span></div>
     <div class="track" id="track">${d.stages.map((l, k) => `<button data-st="${k}" class="${d.gift.stage >= k ? 'on' : ''}" aria-pressed="${d.gift.stage >= k}">${ic(STAGE_IC[k])}${esc(l)}</button>`).join('')}</div>
     <div class="muted" style="font-size:11.5px;margin-top:4px">HR sees only how many gifts are ready, never whose.</div></div>
@@ -157,13 +162,16 @@ function tabChat() {
 }
 
 /* wish list */
-function tabWish() {
+function tabWish() { return wishForm(); }
+function wishForm() {
   const w = S.wish, c = S.d.catalogue;
   return `<div class="pc"><b>My wish list</b><p class="muted" style="font-size:12.5px;margin:3px 0 8px">Only your own Secret Santa sees this. HR does not.</p>
   <b style="font-size:12.5px;color:var(--pine-d)">I like</b><div class="tags">${c.likes.map(l => `<button class="tag like ${w.likes.includes(l) ? 'on' : ''}" data-like="${esc(l)}" aria-pressed="${w.likes.includes(l)}">${esc(l)}</button>`).join('')}</div>
   <b style="font-size:12.5px;color:var(--berry-d)">Please avoid</b><div class="tags">${c.avoid.map(l => `<button class="tag avoid ${w.avoid.includes(l) ? 'on' : ''}" data-avoid="${esc(l)}" aria-pressed="${w.avoid.includes(l)}">${esc(l)}</button>`).join('')}</div>
   <label for="noteTa" style="font-size:12.5px;font-weight:700">A note for my Santa</label><textarea class="inp" id="noteTa" style="width:100%;height:70px;margin-top:4px" maxlength="160" placeholder="e.g. I'm trying to read more this year">${esc(w.note)}</textarea>
-  <button class="btn b-berry" id="wishSave" style="width:100%;margin-top:8px">${ic('check')}Save my wish list</button></div>`;
+  <button class="btn b-berry" id="wishSave" style="width:100%;margin-top:8px">${ic('check')}Save my wish list</button>
+  <div class="wor"><span>or</span></div>
+  <button class="btn b-line ${S.d.wish.nothing ? 'on' : ''}" id="wishNone" style="width:100%" aria-pressed="${!!S.d.wish.nothing}">${ic(S.d.wish.nothing ? 'check' : 'gift')}Nothing special, surprise me</button></div>`;
 }
 
 /* gift day */
@@ -225,10 +233,24 @@ function bind() {
   });
   $$('[data-like]').forEach(b => b.onclick = () => { const t = b.dataset.like, w = S.wish; w.likes = w.likes.includes(t) ? w.likes.filter(x => x !== t) : [...w.likes, t]; keepNote(); render(); });
   $$('[data-avoid]').forEach(b => b.onclick = () => { const t = b.dataset.avoid, w = S.wish; w.avoid = w.avoid.includes(t) ? w.avoid.filter(x => x !== t) : [...w.avoid, t]; keepNote(); render(); });
-  const ws = $('#wishSave'); if (ws) ws.onclick = async () => {
+  const saveWish = async (btn, nothing) => {
     keepNote();
-    const r = await call('me.saveWishes', S.wish, ws);
-    if (r) { d.wish = r.wish; S.wish = JSON.parse(JSON.stringify(r.wish)); toast('Saved. Only your Secret Santa will see it.', 'heart'); render(); }
+    const { likes, avoid, note } = S.wish, first = needWish();
+    if (!nothing && !likes.length && !avoid.length && !note.trim()) return toast('Pick at least one wish, or choose "Nothing special".', 'alert');
+    const r = await call('me.saveWishes', nothing ? { likes: [], avoid: [], note: '', nothing: true } : { likes, avoid, note }, btn);
+    if (!r) return;
+    if (r.me) S.d = r; else d.wish = r.wish;
+    S.wish = JSON.parse(JSON.stringify(r.wish));
+    const open = first && S.d.revealOpen;
+    toast(open ? 'Saved. Now open your gift box!' : 'Saved. Only your Secret Santa will see it.', open ? 'gift' : 'heart');
+    if (open) go('person'); else render();
+  };
+  const ws = $('#wishSave'); if (ws) ws.onclick = () => saveWish(ws, false);
+  const wn = $('#wishNone'); if (wn) wn.onclick = () => {
+    keepNote();
+    const w = S.wish;
+    if ((w.likes.length || w.avoid.length || w.note.trim()) && !confirm('Clear your wishes and tell your Santa "Nothing special"?')) return;
+    saveWish(wn, true);
   };
   const gbn = $('#guessBtn'); if (gbn) gbn.onclick = async () => {
     const r = await call('me.guess', { name: $('#guessSel').value }, gbn); if (!r) return;
